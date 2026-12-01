@@ -201,6 +201,19 @@ const jobSchema = new mongoose.Schema(
     completedAt: {
       type: Date,
     },
+    completionMethod: {
+      type: String,
+      enum: ["EMPLOYEE_EVIDENCE", "ADMIN_WITHOUT_PHOTOS"],
+    },
+    completionNotes: {
+      type: String,
+      trim: true,
+      maxlength: 2000,
+    },
+    completionRecordedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+    },
     verifiedAt: {
       type: Date,
     },

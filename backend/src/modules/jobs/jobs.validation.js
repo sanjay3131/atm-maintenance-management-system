@@ -166,6 +166,13 @@ export const completeJobSchema = z
     },
   );
 
+export const completeRecurringCleaningWithoutPhotosSchema = z
+  .object({
+    completedWithoutPhotos: z.literal(true),
+    completionNotes: z.string().trim().min(1).max(2000),
+  })
+  .strict();
+
 export const reassignJobSchema = z.object({
   employeeId: z.string().regex(/^[0-9a-fA-F]{24}$/, "Invalid Employee ID"),
   reason: z.string().min(5, "Reason must be at least 5 characters"),

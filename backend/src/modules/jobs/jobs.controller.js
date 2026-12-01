@@ -46,6 +46,7 @@ import {
 } from "../../realtime/recipient-resolver.js";
 import { createWorkflowNotificationsSafely } from "../notification/notification.service.js";
 import {
+  createAdminCleaningRecord,
   createOrUpdateEmployeeCleaningRecord,
   isRecurringCleaningJob,
 } from "../cleaningRecords/cleaningRecord.service.js";
@@ -54,9 +55,21 @@ import {
 // HELPERS
 // ============================================
 const REQUIRED_PHOTOS_PER_TYPE = 3;
+const ADMIN_COMPLETION_ELIGIBLE_STATUSES = new Set([
+  JOB_STATUS.PENDING,
+  JOB_STATUS.ASSIGNED,
+  JOB_STATUS.ACCEPTED,
+  JOB_STATUS.IN_PROGRESS,
+  JOB_STATUS.ON_HOLD,
+  JOB_STATUS.REJECTED,
+]);
 
 const jobAdminNotificationText = {
   completed: ["Job completed", "An employee completed a job."],
+  adminCompletedWithoutPhotos: [
+    "Cleaning completed without photos",
+    "An admin recorded a recurring cleaning completion without photo evidence.",
+  ],
 };
 
 const publishJobUpdated = ({ job, action, previousEmployeeId } = {}) =>
@@ -150,6 +163,9 @@ const assertCleaningEvidence = async (job, session) => {
 
 const getPreviousAttemptDetails = (job) => ({
   completedAt: job.completedAt,
+  completionMethod: job.completionMethod,
+  completionNotes: job.completionNotes,
+  completionRecordedBy: job.completionRecordedBy,
   verifiedAt: job.verifiedAt,
   approvedAt: job.approvedAt,
   employeeGpsAtCompletion: job.employeeGpsAtCompletion,
@@ -165,6 +181,9 @@ const clearCurrentAttempt = (job) => {
   job.acceptedAt = undefined;
   job.startedAt = undefined;
   job.completedAt = undefined;
+  job.completionMethod = undefined;
+  job.completionNotes = undefined;
+  job.completionRecordedBy = undefined;
   job.verifiedAt = undefined;
   job.approvedAt = undefined;
   job.employeeGpsAtCompletion = undefined;
@@ -324,6 +343,7 @@ const logJobHistory = async ({
   details = {},
   req,
   session,
+  performedAt = new Date(),
 }) => {
   const historyEntry = {
     jobId,
@@ -331,7 +351,7 @@ const logJobHistory = async ({
     fromStatus,
     toStatus,
     performedBy,
-    performedAt: new Date(),
+    performedAt,
     details,
     ipAddress: req?.ip || req?.headers["x-forwarded-for"] || null,
   };
@@ -660,6 +680,8 @@ export const completeJob = asyncHandler(async (req, res) => {
       const transactionCompletedAt = new Date();
       currentJob.status = JOB_STATUS.COMPLETED;
       currentJob.completedAt = transactionCompletedAt;
+      currentJob.completionMethod = "EMPLOYEE_EVIDENCE";
+      currentJob.completionRecordedBy = req.user._id;
       currentJob.employeeGpsAtCompletion = {
         latitude: gps.latitude,
         longitude: gps.longitude,
@@ -789,6 +811,94 @@ export const completeJob = asyncHandler(async (req, res) => {
     );
 });
 
+export const completeRecurringCleaningJobWithoutPhotos = asyncHandler(
+  async (req, res) => {
+    if (!["admin", "superAdmin"].includes(req.user.userType)) {
+      throw new ApiError(
+        403,
+        "Only admins can complete recurring cleaning Jobs without photos",
+      );
+    }
+
+    const { id } = req.params;
+    const { completionNotes } = req.body;
+    const completion = await withMongoTransaction(async (session) => {
+      const job = await Job.findById(id).session(session);
+      if (!job || job.isDeleted) throw new ApiError(404, "Job not found");
+      if (!isRecurringCleaningJob(job)) {
+        throw new ApiError(
+          400,
+          "Only recurring cleaning Jobs can be completed this way",
+        );
+      }
+      if (!ADMIN_COMPLETION_ELIGIBLE_STATUSES.has(job.status)) {
+        throw new ApiError(
+          400,
+          `Cannot complete job without photos with status: ${job.status}`,
+        );
+      }
+
+      const previousStatus = job.status;
+      const completedAt = new Date();
+      job.status = JOB_STATUS.COMPLETED;
+      job.completedAt = completedAt;
+      job.completionMethod = "ADMIN_WITHOUT_PHOTOS";
+      job.completionNotes = completionNotes;
+      job.completionRecordedBy = req.user._id;
+      job.updatedBy = req.user._id;
+      await job.save({ session });
+
+      await createAdminCleaningRecord({
+        job,
+        submittedBy: req.user._id,
+        completedAt,
+        completionNotes,
+        session,
+      });
+      await logJobHistory({
+        jobId: job._id,
+        action: "admin_completed_without_photos",
+        fromStatus: previousStatus,
+        toStatus: JOB_STATUS.COMPLETED,
+        performedBy: req.user._id,
+        performedAt: completedAt,
+        details: {
+          completionMethod: job.completionMethod,
+          completionNotes,
+          completedAt,
+        },
+        req,
+        session,
+      });
+
+      return { job, completedAt };
+    });
+
+    const populatedJob = await Job.findById(completion.job._id)
+      .populate("atmId", "atmId clientAtmId locationName bank address")
+      .populate("assignedEmployeeId", "firstName lastName")
+      .populate("complaintId", "complaintNumber title");
+
+    await publishJobUpdated({ job: populatedJob, action: "completed" });
+    await notifyJobAdmins({
+      job: completion.job,
+      action: "adminCompletedWithoutPhotos",
+      actorId: req.user._id,
+      dedupeKey: `job:${completion.job._id}:admin-completed-without-photos:${completion.completedAt.getTime()}`,
+    });
+
+    return res
+      .status(200)
+      .json(
+        new ApiResponse(
+          200,
+          populatedJob,
+          "Recurring cleaning Job completed without photos",
+        ),
+      );
+  },
+);
+
 // ============================================
 // 6. VERIFY JOB
 // ============================================
@@ -808,7 +918,14 @@ export const verifyJob = asyncHandler(async (req, res) => {
   let returnedForRework = false;
 
   if (action === "verify") {
-    await assertCleaningEvidence(job);
+    if (
+      !(
+        isRecurringCleaningJob(job) &&
+        job.completionMethod === "ADMIN_WITHOUT_PHOTOS"
+      )
+    ) {
+      await assertCleaningEvidence(job);
+    }
     job.status = JOB_STATUS.VERIFIED;
     job.verifiedAt = new Date();
     job.adminRemarks = remarks || "";

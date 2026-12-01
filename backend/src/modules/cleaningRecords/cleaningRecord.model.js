@@ -14,7 +14,8 @@ const isCalendarDate = (value) => {
 function validateCleanerDetails() {
   if (
     this.actualCleanerType === "OUTSOURCED" &&
-    !this.outsourcedCleanerName?.trim()
+    !this.outsourcedCleanerName?.trim() &&
+    this.reportingMethod !== "ADMIN"
   ) {
     this.invalidate(
       "outsourcedCleanerName",

@@ -8,6 +8,7 @@ import {
   updateJobSchema,
   assignJobSchema,
   completeJobSchema,
+  completeRecurringCleaningWithoutPhotosSchema,
   reassignJobSchema,
   verifyJobSchema,
   approveJobSchema,
@@ -55,6 +56,7 @@ import {
   acceptJob,
   startJob,
   completeJob,
+  completeRecurringCleaningJobWithoutPhotos,
   verifyJob,
   approveJob,
   closeJob,
@@ -158,6 +160,13 @@ router.put(
   authorizeRoles("admin", "superAdmin"),
   validateRequest(verifyJobSchema),
   verifyJob,
+);
+router.put(
+  "/:id/complete-without-photos",
+  verifyAccessToken,
+  authorizeRoles("admin", "superAdmin"),
+  validateRequest(completeRecurringCleaningWithoutPhotosSchema),
+  completeRecurringCleaningJobWithoutPhotos,
 );
 router.put(
   "/:id/approve",

@@ -6,8 +6,7 @@ const updateUserSchema = z.object({
   firstName: z
     .string()
     .trim()
-    .min(2, "First name must be at least 2 characters")
-    .optional(),
+    .min(2, "First name must be at least 2 characters"),
   lastName: z
     .string()
     .trim()
@@ -70,7 +69,10 @@ const createEmployeeUserSchema = z.object({
 
 const createSupervisorSchema = z
   .object({
-    firstName: z.string().trim().min(2, "First name must be at least 2 characters"),
+    firstName: z
+      .string()
+      .trim()
+      .min(2, "First name must be at least 2 characters"),
     lastName: z.string().trim().min(1).optional().or(z.literal("")),
     email: z.string().trim().email("Please enter a valid email").toLowerCase(),
     password: z.string().min(8, "Password must be at least 8 characters"),
@@ -89,7 +91,12 @@ const updateSupervisorSchema = z
       .min(2, "First name must be at least 2 characters")
       .optional(),
     lastName: z.string().trim().min(1).optional().or(z.literal("")),
-    email: z.string().trim().email("Please enter a valid email").toLowerCase().optional(),
+    email: z
+      .string()
+      .trim()
+      .email("Please enter a valid email")
+      .toLowerCase()
+      .optional(),
     phoneNumber: z
       .string()
       .trim()
@@ -110,7 +117,9 @@ const supervisorManagementQuerySchema = z
   .strict();
 
 const supervisorIdParamsSchema = z
-  .object({ id: z.string().regex(/^[a-fA-F0-9]{24}$/, "Invalid supervisor ID") })
+  .object({
+    id: z.string().regex(/^[a-fA-F0-9]{24}$/, "Invalid supervisor ID"),
+  })
   .strict();
 
 const supervisorStatusSchema = z

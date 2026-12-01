@@ -16,6 +16,7 @@ const jobHistorySchema = new mongoose.Schema(
         "status_changed",
         "photo_uploaded",
         "gps_validated",
+        "admin_completed_without_photos",
         "reassigned",
         "verified",
         "approved",
