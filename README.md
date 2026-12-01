@@ -8,7 +8,7 @@ Monthly deep cleaning remains in the AMC workflow.
 Admin and Super Admin APIs:
 
 - `POST /api/v1/jobs/recurring/plans` creates a plan with `atmId` and
-  `maintenanceType` (`DAILY_CLEANING` or `WEEKLY_MOPPING`). Weekly plans also
+  `maintenanceType` (`DAILY_CLEANING` or `WEEKLY_MOPPING`). Weekly plans also,
   require `dayOfWeek` (`0` = Sunday through `6` = Saturday). `startDate` is
   optional..
 - `GET /api/v1/jobs/recurring/plans` lists plans.
