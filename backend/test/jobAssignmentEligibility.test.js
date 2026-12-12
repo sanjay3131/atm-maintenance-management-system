@@ -4,6 +4,8 @@ import Job from "../src/modules/jobs/jobs.model.js";
 import JobHistory from "../src/modules/jobs/jobHistory.model.js";
 import ATM from "../src/modules/atms/atm.model.js";
 import Employee from "../src/modules/employees/employee.model.js";
+import User from "../src/modules/users/user.model.js";
+import RecurringMaintenancePlan from "../src/modules/jobs/recurringMaintenancePlan.model.js";
 import {
   assignJob,
   reassignJob,
@@ -14,6 +16,8 @@ const atmId = "64b000000000000000000052";
 const employeeId = "64b000000000000000000053";
 const employeeUserId = "64b000000000000000000054";
 const adminUserId = "64b000000000000000000055";
+const otherEmployeeId = "64b000000000000000000056";
+const otherEmployeeUserId = "64b000000000000000000057";
 
 const makeQuery = (value) => ({
   populate() {
@@ -42,6 +46,11 @@ const invoke = (handler, req) =>
 async function withMocks(
   {
     status = "PENDING",
+    targetType,
+    branchId,
+    recurringMaintenance,
+    recurringPlan = null,
+    selectedEmployeeUserId = employeeUserId,
     employee = {
       _id: employeeId,
       status: "active",
@@ -51,13 +60,16 @@ async function withMocks(
         userType: "employee",
       },
     },
-    assignedEmployeeIds = [employeeId],
+    assignedEmployeeIds = [],
   } = {},
   callback,
 ) {
   const job = {
     _id: jobId,
     atmId,
+    ...(targetType ? { targetType } : {}),
+    ...(branchId ? { branchId } : {}),
+    ...(recurringMaintenance ? { recurringMaintenance } : {}),
     assignedEmployeeId: null,
     assignedBy: null,
     status,
@@ -80,20 +92,47 @@ async function withMocks(
     assignedEmployeeId: assignedEmployeeIds,
   };
   const historyEntries = [];
+  let atmLookupCount = 0;
   const originals = [
     [Job, "findById", Job.findById],
     [JobHistory, "create", JobHistory.create],
     [ATM, "findById", ATM.findById],
     [Employee, "findOne", Employee.findOne],
+    [Employee, "find", Employee.find],
+    [User, "find", User.find],
+    [RecurringMaintenancePlan, "findById", RecurringMaintenancePlan.findById],
   ];
 
   JobHistory.create = async (entry) => {
     historyEntries.push(entry);
     return entry;
   };
-  ATM.findById = async (id) => (id === atmId ? atm : null);
+  ATM.findById = async (id) => {
+    atmLookupCount += 1;
+    return id === atmId ? atm : null;
+  };
   Employee.findOne = (filter) => ({
-    populate: async () => (filter.userId === employeeUserId ? employee : null),
+    populate: async () =>
+      filter.userId === selectedEmployeeUserId ? employee : null,
+    select() {
+      return this;
+    },
+    lean: async () => null,
+  });
+  Employee.find = () => ({
+    select() {
+      return this;
+    },
+    lean: async () => [],
+  });
+  User.find = () => ({
+    select() {
+      return this;
+    },
+    lean: async () => [],
+  });
+  RecurringMaintenancePlan.findById = () => ({
+    select: async () => recurringPlan,
   });
 
   const call = async (handler, requestStatus = status) => {
@@ -105,7 +144,7 @@ async function withMocks(
     return invoke(handler, {
       params: { id: jobId },
       body: {
-        employeeId: employeeUserId,
+        employeeId: selectedEmployeeUserId,
         reason: "Operational reassignment",
       },
       user: { _id: adminUserId, userType: "admin" },
@@ -115,13 +154,18 @@ async function withMocks(
   };
 
   try {
-    await callback({ job, historyEntries, call });
+    await callback({
+      job,
+      historyEntries,
+      call,
+      getATMLookupCount: () => atmLookupCount,
+    });
   } finally {
     for (const [target, key, original] of originals) target[key] = original;
   }
 }
 
-test("initial assignment succeeds for an active employee assigned to the Job ATM", async () => {
+test("ordinary ATM assignment succeeds for an active employee not assigned to the ATM", async () => {
   await withMocks({}, async ({ job, historyEntries, call }) => {
     const result = await call(assignJob);
 
@@ -137,29 +181,16 @@ test("initial assignment succeeds for an active employee assigned to the Job ATM
   });
 });
 
-test("initial assignment rejects an active employee not assigned to the Job ATM", async () => {
+test("employee assigned to another ATM can be assigned to an ordinary ATM Job", async () => {
   await withMocks(
-    { assignedEmployeeIds: [] },
+    { assignedEmployeeIds: ["64b000000000000000000056"] },
     async ({ job, historyEntries, call }) => {
       const result = await call(assignJob);
 
-      assert.equal(result.error?.statusCode, 400);
-      assert.match(result.error.message, /assigned to the Job's ATM/);
-      assert.equal(job.saveCalls, 0);
-      assert.equal(historyEntries.length, 0);
-    },
-  );
-});
-
-test("initial assignment rejects an employee assigned only to a different ATM", async () => {
-  await withMocks(
-    { assignedEmployeeIds: ["64b000000000000000000056"] },
-    async ({ job, call }) => {
-      const result = await call(assignJob);
-
-      assert.equal(result.error?.statusCode, 400);
-      assert.match(result.error.message, /assigned to the Job's ATM/);
-      assert.equal(job.saveCalls, 0);
+      assert.equal(result.error, undefined);
+      assert.equal(job.assignedEmployeeId, employeeUserId);
+      assert.equal(job.saveCalls, 1);
+      assert.equal(historyEntries.length, 1);
     },
   );
 });
@@ -255,7 +286,7 @@ test("initial assignment rejects when the linked User has no Employee document",
   });
 });
 
-test("reassignment succeeds for an active employee assigned to the Job ATM and records history", async () => {
+test("reassignment succeeds for an active employee not assigned to the Job ATM and records history", async () => {
   await withMocks(
     { status: "IN_PROGRESS" },
     async ({ job, historyEntries, call }) => {
@@ -334,18 +365,240 @@ test("reassignment is rejected after the Job enters review or approval", async (
   }
 });
 
-test("reassignment rejects an active employee unrelated to the Job ATM", async () => {
+test("reassignment succeeds for an active employee unrelated to the Job ATM", async () => {
   await withMocks(
     { status: "IN_PROGRESS", assignedEmployeeIds: [] },
     async ({ job, historyEntries, call }) => {
       job.assignedEmployeeId = "64b000000000000000000057";
       const result = await call(reassignJob, "IN_PROGRESS");
 
+      assert.equal(result.error, undefined);
+      assert.equal(job.assignedEmployeeId, employeeUserId);
+      assert.equal(job.saveCalls, 1);
+      assert.equal(job.reassignmentHistory.length, 1);
+      assert.equal(historyEntries.length, 1);
+    },
+  );
+});
+
+test("Branch Job assignment succeeds without an ATM lookup", async () => {
+  await withMocks(
+    { targetType: "BRANCH", branchId: "64b000000000000000000058" },
+    async ({ job, historyEntries, call, getATMLookupCount }) => {
+      job.atmId = undefined;
+      const result = await call(assignJob);
+
+      assert.equal(result.error, undefined);
+      assert.equal(getATMLookupCount(), 0);
+      assert.equal(job.assignedEmployeeId, employeeUserId);
+      assert.equal(job.status, "ASSIGNED");
+      assert.equal(job.saveCalls, 1);
+      assert.equal(historyEntries.length, 1);
+    },
+  );
+});
+
+test("Branch Job reassignment succeeds for an active employee", async () => {
+  await withMocks(
+    {
+      status: "IN_PROGRESS",
+      targetType: "BRANCH",
+      branchId: "64b000000000000000000058",
+    },
+    async ({ job, historyEntries, call, getATMLookupCount }) => {
+      job.atmId = undefined;
+      job.assignedEmployeeId = "64b000000000000000000057";
+      const result = await call(reassignJob, "IN_PROGRESS");
+
+      assert.equal(result.error, undefined);
+      assert.equal(getATMLookupCount(), 0);
+      assert.equal(job.assignedEmployeeId, employeeUserId);
+      assert.equal(job.status, "ASSIGNED");
+      assert.equal(job.saveCalls, 1);
+      assert.equal(job.reassignmentHistory.length, 1);
+      assert.equal(historyEntries.length, 1);
+    },
+  );
+});
+
+test("legacy ATM Job without targetType remains assignable", async () => {
+  await withMocks(
+    { assignedEmployeeIds: [] },
+    async ({ job, historyEntries, call }) => {
+      delete job.targetType;
+      const result = await call(assignJob);
+
+      assert.equal(result.error, undefined);
+      assert.equal(job.assignedEmployeeId, employeeUserId);
+      assert.equal(job.saveCalls, 1);
+      assert.equal(historyEntries.length, 1);
+    },
+  );
+});
+
+test("recurring cleaning reassignment cannot replace the plan responsible employee", async () => {
+  await withMocks(
+    {
+      status: "IN_PROGRESS",
+      recurringMaintenance: {
+        source: "RECURRING",
+        maintenanceType: "DAILY_CLEANING",
+        planId: "64b000000000000000000059",
+      },
+      recurringPlan: { assignedEmployeeId: "64b000000000000000000056" },
+    },
+    async ({ job, historyEntries, call }) => {
+      job.assignedEmployeeId = "64b000000000000000000057";
+      const result = await call(reassignJob, "IN_PROGRESS");
+
       assert.equal(result.error?.statusCode, 400);
-      assert.match(result.error.message, /assigned to the Job's ATM/);
-      assert.equal(job.saveCalls, 0);
+      assert.match(
+        result.error.message,
+        /must remain assigned to its responsible employee/,
+      );
       assert.equal(job.assignedEmployeeId, "64b000000000000000000057");
+      assert.equal(job.saveCalls, 0);
       assert.equal(job.reassignmentHistory.length, 0);
+      assert.equal(historyEntries.length, 0);
+    },
+  );
+});
+
+test("recurring cleaning reassignment accepts the plan's actual responsible employee", async () => {
+  await withMocks(
+    {
+      status: "IN_PROGRESS",
+      recurringMaintenance: {
+        source: "RECURRING",
+        maintenanceType: "WEEKLY_MOPPING",
+        planId: "64b000000000000000000059",
+      },
+      recurringPlan: { assignedEmployeeId: employeeId },
+    },
+    async ({ job, historyEntries, call }) => {
+      job.assignedEmployeeId = otherEmployeeUserId;
+      const result = await call(reassignJob, "IN_PROGRESS");
+
+      assert.equal(result.error, undefined);
+      assert.equal(job.assignedEmployeeId, employeeUserId);
+      assert.equal(job.status, "ASSIGNED");
+      assert.equal(job.saveCalls, 1);
+      assert.equal(job.reassignmentHistory.length, 1);
+      assert.equal(job.reassignmentHistory[0].fromEmployee, otherEmployeeUserId);
+      assert.equal(job.reassignmentHistory[0].toEmployee, employeeUserId);
+      assert.equal(historyEntries.length, 1);
+      assert.equal(historyEntries[0].action, "reassigned");
+      assert.equal(historyEntries[0].details.toEmployee, employeeUserId);
+    },
+  );
+});
+
+test("recurring cleaning reassignment rejects a different eligible active Employee", async () => {
+  await withMocks(
+    {
+      status: "IN_PROGRESS",
+      selectedEmployeeUserId: otherEmployeeUserId,
+      employee: {
+        _id: otherEmployeeId,
+        status: "active",
+        userId: {
+          _id: otherEmployeeUserId,
+          status: "active",
+          userType: "employee",
+        },
+      },
+      recurringMaintenance: {
+        source: "RECURRING",
+        maintenanceType: "DAILY_CLEANING",
+        planId: "64b000000000000000000059",
+      },
+      recurringPlan: { assignedEmployeeId: employeeId },
+    },
+    async ({ job, historyEntries, call }) => {
+      job.assignedEmployeeId = employeeUserId;
+      const result = await call(reassignJob, "IN_PROGRESS");
+
+      assert.equal(result.error?.statusCode, 400);
+      assert.equal(
+        result.error.message,
+        "Recurring cleaning Job must remain assigned to its responsible employee",
+      );
+      assert.equal(job.assignedEmployeeId, employeeUserId);
+      assert.equal(job.saveCalls, 0);
+      assert.equal(job.reassignmentHistory.length, 0);
+      assert.equal(historyEntries.length, 0);
+    },
+  );
+});
+
+test("recurring cleaning reassignment rejects a missing plan reference", async () => {
+  await withMocks(
+    {
+      status: "IN_PROGRESS",
+      recurringMaintenance: {
+        source: "RECURRING",
+        maintenanceType: "DAILY_CLEANING",
+      },
+    },
+    async ({ job, historyEntries, call }) => {
+      job.assignedEmployeeId = otherEmployeeUserId;
+      const result = await call(reassignJob, "IN_PROGRESS");
+
+      assert.equal(result.error?.statusCode, 409);
+      assert.equal(
+        result.error.message,
+        "Recurring cleaning responsibility is missing",
+      );
+      assert.equal(job.saveCalls, 0);
+      assert.equal(historyEntries.length, 0);
+    },
+  );
+});
+
+test("recurring cleaning reassignment rejects a plan that cannot be found", async () => {
+  await withMocks(
+    {
+      status: "IN_PROGRESS",
+      recurringMaintenance: {
+        source: "RECURRING",
+        maintenanceType: "DAILY_CLEANING",
+        planId: "64b000000000000000000059",
+      },
+      recurringPlan: null,
+    },
+    async ({ job, historyEntries, call }) => {
+      job.assignedEmployeeId = otherEmployeeUserId;
+      const result = await call(reassignJob, "IN_PROGRESS");
+
+      assert.equal(result.error?.statusCode, 404);
+      assert.equal(result.error.message, "Recurring maintenance plan not found");
+      assert.equal(job.saveCalls, 0);
+      assert.equal(historyEntries.length, 0);
+    },
+  );
+});
+
+test("recurring cleaning reassignment rejects a plan without a responsible Employee", async () => {
+  await withMocks(
+    {
+      status: "IN_PROGRESS",
+      recurringMaintenance: {
+        source: "RECURRING",
+        maintenanceType: "DAILY_CLEANING",
+        planId: "64b000000000000000000059",
+      },
+      recurringPlan: { assignedEmployeeId: null },
+    },
+    async ({ job, historyEntries, call }) => {
+      job.assignedEmployeeId = otherEmployeeUserId;
+      const result = await call(reassignJob, "IN_PROGRESS");
+
+      assert.equal(result.error?.statusCode, 409);
+      assert.equal(
+        result.error.message,
+        "Recurring cleaning Job has no responsible employee",
+      );
+      assert.equal(job.saveCalls, 0);
       assert.equal(historyEntries.length, 0);
     },
   );

@@ -5,12 +5,14 @@ import {
   cancelJob,
   closeJob,
   completeJob,
+  completeJobWithoutPhotos,
   holdJob,
   startJob,
   uploadJobPhotos,
   finalizeJobPhoto,
   verifyJob,
   type CompleteJobData,
+  type CompleteJobWithoutPhotosData,
   type JobPhotoType,
 } from "../services/jobs.service";
 import type {
@@ -120,6 +122,27 @@ export const useCompleteJob = () => {
 
   return useMutation<Job, Error, CompleteJobVariables>({
     mutationFn: ({ jobId, data }) => completeJob(jobId, data),
+    onSuccess: async (_job, { jobId }) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["job", jobId] }),
+        queryClient.invalidateQueries({ queryKey: ["job-history", jobId] }),
+        queryClient.invalidateQueries({ queryKey: ["my-jobs"] }),
+        queryClient.invalidateQueries({ queryKey: ["jobs"] }),
+      ]);
+    },
+  });
+};
+
+interface CompleteJobWithoutPhotosVariables {
+  jobId: string;
+  data: CompleteJobWithoutPhotosData;
+}
+
+export const useCompleteJobWithoutPhotos = () => {
+  const queryClient = useQueryClient();
+
+  return useMutation<Job, Error, CompleteJobWithoutPhotosVariables>({
+    mutationFn: ({ jobId, data }) => completeJobWithoutPhotos(jobId, data),
     onSuccess: async (_job, { jobId }) => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["job", jobId] }),

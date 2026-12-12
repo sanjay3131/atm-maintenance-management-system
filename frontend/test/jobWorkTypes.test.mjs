@@ -17,8 +17,53 @@ import {
 
 const validForm = {
   title: "Work order",
+  targetType: "ATM",
   atmId: "64b000000000000000000001",
 };
+
+test("create form requires exactly the reference selected by the target type", () => {
+  const validBranchForm = {
+    title: "Branch work order",
+    targetType: "BRANCH",
+    branchId: "64b000000000000000000002",
+  };
+
+  assert.equal(createJobFormSchema.safeParse(validForm).success, true);
+  assert.equal(createJobFormSchema.safeParse(validBranchForm).success, true);
+  assert.equal(
+    createJobFormSchema.safeParse({ title: "ATM work order", targetType: "ATM" })
+      .success,
+    false,
+  );
+  assert.equal(
+    createJobFormSchema.safeParse({
+      title: "Branch work order",
+      targetType: "BRANCH",
+    }).success,
+    false,
+  );
+  assert.equal(
+    createJobFormSchema.safeParse({
+      ...validForm,
+      branchId: "64b000000000000000000002",
+    }).success,
+    false,
+  );
+  assert.equal(
+    createJobFormSchema.safeParse({
+      ...validBranchForm,
+      atmId: "64b000000000000000000001",
+    }).success,
+    false,
+  );
+  assert.equal(
+    createJobFormSchema.safeParse({
+      ...validBranchForm,
+      complaintId: "64b000000000000000000003",
+    }).success,
+    false,
+  );
+});
 
 test("all approved work types are selectable with the exact client labels", () => {
   assert.deepEqual(JOB_WORK_TYPES, [

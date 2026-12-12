@@ -5,6 +5,7 @@ import Bank from "./bank.model.js";
 import ATM from "../atms/atm.model.js";
 import District from "../districts/district.models.js";
 import Region from "../region/region.model.js";
+import Branch from "../branches/branch.model.js";
 import { withGeographyFence } from "../districts/districtGeography.service.js";
 
 const findLinkedRecord = async (Model, filter, session) =>
@@ -29,6 +30,18 @@ const assertBankCanBeDeactivated = async (bankId, session) => {
     throw new ApiError(
       409,
       "Cannot deactivate the Bank while non-deleted ATMs are linked",
+    );
+  }
+  if (
+    await findLinkedRecord(
+      Branch,
+      { bankId, isDeleted: { $ne: true } },
+      session,
+    )
+  ) {
+    throw new ApiError(
+      409,
+      "Cannot deactivate the Bank while non-deleted Branches are linked",
     );
   }
 };

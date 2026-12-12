@@ -4,6 +4,7 @@ import ApiResponse from "../../utils/ApiResponse.js";
 import { publishDomainEventSafely } from "../../realtime/domain-events.js";
 import { resolveDistrictTransferRecipients } from "../../realtime/recipient-resolver.js";
 import ATM from "../atms/atm.model.js";
+import Branch from "../branches/branch.model.js";
 import Customer from "../customers/customer.model.js";
 import Employee from "../employees/employee.model.js";
 import Job from "../jobs/jobs.model.js";
@@ -57,8 +58,20 @@ const districtATMFilter = (districtId, atmIds) => ({
   ...(atmIds ? { _id: { $in: atmIds } } : {}),
 });
 
+const districtBranchFilter = (districtId, branchIds) => ({
+  districtId,
+  isDeleted: { $ne: true },
+  ...(branchIds ? { _id: { $in: branchIds } } : {}),
+});
+
 const findLinkedNonDeletedATM = async (districtId, session) => {
   let query = ATM.findOne(districtATMFilter(districtId)).select("_id");
+  if (session) query = query.session(session);
+  return query.lean();
+};
+
+const findLinkedNonDeletedBranch = async (districtId, session) => {
+  let query = Branch.findOne(districtBranchFilter(districtId)).select("_id");
   if (session) query = query.session(session);
   return query.lean();
 };
@@ -397,6 +410,16 @@ export const updateDistrict = asyncHandler(async (req, res) => {
                 "Cannot deactivate a District while non-deleted ATMs are linked",
               );
             }
+            const linkedBranch = await findLinkedNonDeletedBranch(
+              currentDistrict._id,
+              session,
+            );
+            if (linkedBranch) {
+              throw new ApiError(
+                409,
+                "Cannot deactivate a District while non-deleted Branches are linked",
+              );
+            }
           } else {
             const currentRegion = await Region.findById(currentDistrict.regionId)
               .select("isActive geographyStatus")
@@ -458,6 +481,16 @@ export const deactivateDistrict = asyncHandler(async (req, res) => {
           throw new ApiError(
             409,
             "Cannot deactivate a District while non-deleted ATMs are linked",
+          );
+        }
+        const linkedBranch = await findLinkedNonDeletedBranch(
+          currentDistrict._id,
+          session,
+        );
+        if (linkedBranch) {
+          throw new ApiError(
+            409,
+            "Cannot deactivate a District while non-deleted Branches are linked",
           );
         }
 
@@ -589,6 +622,35 @@ export const transferDistrict = asyncHandler(async (req, res) => {
         )
         .session(session)
         .lean();
+      const branches = await Branch.find(districtBranchFilter(districtId))
+        .select(
+          "_id branchCode bankId districtId regionId geographyStatus isDeleted",
+        )
+        .session(session)
+        .lean();
+      const malformedDeletionFlagBranch = branches.find(
+        (branch) =>
+          Object.hasOwn(branch, "isDeleted") && branch.isDeleted !== false,
+      );
+      if (malformedDeletionFlagBranch) {
+        throw new ApiError(
+          409,
+          `Branch ${malformedDeletionFlagBranch.branchCode} has an invalid deletion flag and must be reconciled before transfer`,
+        );
+      }
+      const inconsistentBranch = branches.find(
+        (branch) =>
+          String(branch.bankId) !== String(sourceRegion.bankId) ||
+          String(branch.regionId) !== String(sourceRegion._id) ||
+          String(branch.districtId) !== String(districtId) ||
+          branch.geographyStatus !== "MAPPED",
+      );
+      if (inconsistentBranch) {
+        throw new ApiError(
+          409,
+          `Branch ${inconsistentBranch.branchCode} does not match the district's source geography and must be reconciled before transfer`,
+        );
+      }
       const malformedDeletionFlagATM = atms.find(
         (atm) =>
           Object.hasOwn(atm, "isDeleted") && atm.isDeleted !== false,
@@ -703,6 +765,31 @@ export const transferDistrict = asyncHandler(async (req, res) => {
         );
       }
 
+      const selectedBranchIds = branches.map((branch) => branch._id);
+      if (selectedBranchIds.length > 0) {
+        const branchUpdate = await Branch.updateMany(
+          {
+            ...districtBranchFilter(districtId, selectedBranchIds),
+            regionId: sourceRegion._id,
+            bankId: sourceRegion.bankId,
+            geographyStatus: "MAPPED",
+          },
+          {
+            $set: {
+              regionId: destinationRegion._id,
+              updatedBy: req.user._id,
+            },
+          },
+          { session, runValidators: true },
+        );
+        if (branchUpdate.matchedCount !== selectedBranchIds.length) {
+          throw new ApiError(
+            409,
+            "The affected Branch set changed during transfer; no changes were committed",
+          );
+        }
+      }
+
       const updatedDistrict = await District.findById(districtId).session(session);
       if (
         String(updatedDistrict?.regionId) !== String(destinationRegion._id) ||
@@ -760,6 +847,49 @@ export const transferDistrict = asyncHandler(async (req, res) => {
         );
       }
 
+      if (selectedBranchIds.length > 0) {
+        const updatedBranches = await Branch.find(
+          districtBranchFilter(districtId, selectedBranchIds),
+        )
+          .select(
+            "_id regionId bankId districtId geographyStatus isDeleted",
+          )
+          .session(session)
+          .lean();
+        const originalBranchesById = new Map(
+          branches.map((branch) => [String(branch._id), branch]),
+        );
+        const updatedBranchIds = new Set(
+          updatedBranches.map((branch) => String(branch._id)),
+        );
+        if (
+          updatedBranches.length !== selectedBranchIds.length ||
+          updatedBranchIds.size !== selectedBranchIds.length ||
+          selectedBranchIds.some((id) => !updatedBranchIds.has(String(id)))
+        ) {
+          throw new ApiError(
+            409,
+            "Affected Branch IDs changed during transfer; no changes were committed",
+          );
+        }
+        const inconsistentUpdatedBranch = updatedBranches.find((branch) => {
+          const original = originalBranchesById.get(String(branch._id));
+          return (
+            (Object.hasOwn(branch, "isDeleted") && branch.isDeleted !== false) ||
+            String(branch.regionId) !== String(destinationRegion._id) ||
+            String(branch.bankId) !== String(original?.bankId) ||
+            String(branch.districtId) !== String(original?.districtId) ||
+            branch.geographyStatus !== original?.geographyStatus
+          );
+        });
+        if (inconsistentUpdatedBranch) {
+          throw new ApiError(
+            409,
+            "Branch geography verification failed; no changes were committed",
+          );
+        }
+      }
+
       const [audit] = await DistrictTransferAudit.create(
         [
           {
@@ -770,6 +900,7 @@ export const transferDistrict = asyncHandler(async (req, res) => {
             toRegionName: destinationRegion.name,
             reason,
             affectedATMCount: selectedATMIds.length,
+            affectedBranchCount: selectedBranchIds.length,
             performedBy: req.user._id,
           },
         ],
@@ -781,6 +912,7 @@ export const transferDistrict = asyncHandler(async (req, res) => {
         fromRegionId: String(sourceRegion._id),
         toRegionId: String(destinationRegion._id),
         affectedATMCount: selectedATMIds.length,
+        affectedBranchCount: selectedBranchIds.length,
       };
     });
   } catch (error) {
@@ -818,6 +950,7 @@ export const transferDistrict = asyncHandler(async (req, res) => {
       fromRegionId: transfer.fromRegionId,
       toRegionId: transfer.toRegionId,
       affectedATMCount: transfer.affectedATMCount,
+      affectedBranchCount: transfer.affectedBranchCount,
     },
     resolveRecipients: () =>
       resolveDistrictTransferRecipients(transfer.districtId),

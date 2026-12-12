@@ -8,6 +8,7 @@ import {
   MessageSquareWarning,
   Repeat,
   Landmark,
+  Building2,
   Map,
   MapPinned,
   UserRound,
@@ -74,6 +75,11 @@ const navItems = [
     label: "Banks",
     path: "/admin/banks",
     icon: Landmark,
+  },
+  {
+    label: "Branches",
+    path: "/admin/branches",
+    icon: Building2,
   },
   {
     label: "Regions",

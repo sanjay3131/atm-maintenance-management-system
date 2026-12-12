@@ -43,6 +43,7 @@ import DistrictDetailPage from "@/pages/admin/DistrictDetailPage";
 import RegionDetailPage from "@/pages/admin/RegionDetailPage";
 import RegionsPage from "@/pages/admin/RegionsPage";
 import CustomersPage from "@/pages/admin/CustomersPage";
+import BranchesPage from "@/pages/admin/BranchesPage";
 import CustomerDetailsPage from "@/pages/admin/CustomerDetailsPage";
 import ItemsPage from "@/pages/admin/ItemsPage";
 import AdminAttendancePage from "@/pages/admin/AdminAttendancePage";
@@ -112,6 +113,7 @@ export default function App() {
               element={<CustomerDetailsPage />}
             />
             <Route path="/admin/banks" element={<BanksPage />} />
+            <Route path="/admin/branches" element={<BranchesPage />} />
             <Route path="/admin/banks/:bankId" element={<BankDetailPage />} />
             <Route path="/admin/regions" element={<RegionsPage />} />
             <Route

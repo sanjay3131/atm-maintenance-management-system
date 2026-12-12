@@ -25,6 +25,12 @@ const districtTransferAuditSchema = new mongoose.Schema(
     toRegionName: { type: String, required: true, immutable: true },
     reason: { type: String, required: true, trim: true, immutable: true },
     affectedATMCount: { type: Number, required: true, immutable: true },
+    affectedBranchCount: {
+      type: Number,
+      required: true,
+      default: 0,
+      immutable: true,
+    },
     performedBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",

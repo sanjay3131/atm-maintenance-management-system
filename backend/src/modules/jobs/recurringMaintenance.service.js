@@ -377,6 +377,7 @@ export const generateRecurringJobs = async ({
                 jobNumber,
                 title,
                 description: `${description} ATM: ${currentATM.atmId}. Occurrence: ${businessDate.dateKey}.`,
+                targetType: "ATM",
                 atmId: currentATM._id,
                 customerId: currentATM.customer || undefined,
                 geographySnapshot: snapshot,

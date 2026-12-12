@@ -47,6 +47,28 @@ export function formatHistoryDetailLines(
   }
 
   const record = details as Record<string, unknown>;
+  if (action === "admin_completed_without_photos") {
+    const lines: string[] = [];
+    if (record.completionMethod === "ADMIN_WITHOUT_PHOTOS") {
+      lines.push(
+        t("Completion method: {method}", {
+          method: t("Admin without photos"),
+        }),
+      );
+    }
+    if (
+      typeof record.completionNotes === "string" &&
+      record.completionNotes.trim()
+    ) {
+      lines.push(
+        t("Completion details: {details}", {
+          details: record.completionNotes,
+        }),
+      );
+    }
+    return lines;
+  }
+
   if (
     action === "additional_worker_added" ||
     action === "additional_worker_updated" ||

@@ -28,6 +28,8 @@ const SCHEDULED_COLUMNS = [
   { header: "Outsourced cleaner name", width: 28 },
   { header: "Reporting employee", width: 30 },
   { header: "Remarks", width: 48 },
+  { header: "Completion Method", width: 28 },
+  { header: "Completion Notes", width: 48 },
 ];
 
 const MONITORING_COLUMNS = [
@@ -99,6 +101,12 @@ const planDetails = (job) => {
 const snapshotOrCurrent = (snapshotValue, currentValue) =>
   snapshotValue || currentValue || "";
 
+const completionMethodLabel = (method) => {
+  if (method === "ADMIN_WITHOUT_PHOTOS") return "Admin without photos";
+  if (method === "EMPLOYEE_EVIDENCE") return "Employee evidence";
+  return "";
+};
+
 const scheduledJobValues = (job) => {
   const record = job.cleaningRecord ?? null;
   const atm = job.currentATM ?? {};
@@ -144,6 +152,8 @@ const scheduledJobValues = (job) => {
     escapeSpreadsheetText(record?.outsourcedCleanerName),
     escapeSpreadsheetText(employeeName(job.reportingEmployee)),
     escapeSpreadsheetText(record?.remarks),
+    escapeSpreadsheetText(completionMethodLabel(job.completionMethod)),
+    escapeSpreadsheetText(job.completionNotes),
   ];
 };
 

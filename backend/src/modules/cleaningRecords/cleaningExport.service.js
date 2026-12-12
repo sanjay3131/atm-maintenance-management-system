@@ -347,6 +347,8 @@ export const buildScheduledJobsPipeline = ({
         _id: 1,
         jobId: 1,
         status: 1,
+        completionMethod: 1,
+        completionNotes: 1,
         assignedEmployeeId: 1,
         recurringMaintenance: 1,
         geographySnapshot: 1,

@@ -16,8 +16,12 @@ import { LEGACY_JOB_WORK_TYPES } from "./jobWorkTypes.js";
 import JobHistory from "./jobHistory.model.js";
 import JobPhoto from "../jobPhotos/jobPhotos.model.js";
 import ATM from "../atms/atm.model.js";
+import Branch from "../branches/branch.model.js";
+import RecurringMaintenancePlan from "./recurringMaintenancePlan.model.js";
 import User from "../users/user.model.js";
 import Bank from "../banks/bank.model.js";
+import Region from "../region/region.model.js";
+import District from "../districts/district.models.js";
 import { validateGpsProximity } from "../../utils/haversine.js";
 import { JOB_STATUS, VALID_STATUS_TRANSITIONS } from "../../utils/jobStatus.js";
 import { deleteJobPhotos } from "../../config/cloudinaryCleanup.js";
@@ -35,7 +39,10 @@ import {
 } from "./jobs.validation.js";
 import { getJobPerformanceForUser } from "./jobPerformance.service.js";
 import { captureATMGeographySnapshot } from "../../utils/geographySnapshot.js";
-import { withDistrictGeographyFence } from "../districts/districtGeography.service.js";
+import {
+  withDistrictGeographyFence,
+  withGeographyFence,
+} from "../districts/districtGeography.service.js";
 import {
   publishDomainEventSafely,
 } from "../../realtime/domain-events.js";
@@ -197,22 +204,37 @@ const clearCurrentAttempt = (job) => {
 
 const findEmployeeEligibleForJob = async (job, employeeUserId) => {
   const employee = await findActiveEmployeeByUserId(employeeUserId);
-  const atm = await ATM.findById(job.atmId);
-  if (!atm || atm.isDeleted) throw new ApiError(404, "ATM not found");
 
-  const employeeId = employee._id.toString().toLowerCase();
-  const isAssignedToATM = (atm.assignedEmployeeId ?? []).some((assignment) => {
-    const assignedEmployeeId = assignment?._id ?? assignment;
-    return (
-      assignedEmployeeId != null &&
-      assignedEmployeeId.toString().toLowerCase() === employeeId
+  if (isRecurringCleaningJob(job)) {
+    const planId = job.recurringMaintenance?.planId;
+    if (!planId) {
+      throw new ApiError(
+        409,
+        "Recurring cleaning responsibility is missing",
+      );
+    }
+    const plan = await RecurringMaintenancePlan.findById(planId).select(
+      "assignedEmployeeId",
     );
-  });
-  if (!isAssignedToATM) {
-    throw new ApiError(
-      400,
-      "Employee must be assigned to the Job's ATM",
-    );
+    if (!plan) {
+      throw new ApiError(404, "Recurring maintenance plan not found");
+    }
+    if (!plan.assignedEmployeeId) {
+      throw new ApiError(
+        409,
+        "Recurring cleaning Job has no responsible employee",
+      );
+    }
+    const responsibleEmployeeId = String(
+      plan.assignedEmployeeId?._id ?? plan.assignedEmployeeId,
+    ).toLowerCase();
+    const selectedEmployeeId = String(employee._id).toLowerCase();
+    if (responsibleEmployeeId !== selectedEmployeeId) {
+      throw new ApiError(
+        400,
+        "Recurring cleaning Job must remain assigned to its responsible employee",
+      );
+    }
   }
 
   return employee;
@@ -420,6 +442,143 @@ const addEmployeeCodes = async (job) => {
   return jobData;
 };
 
+const withEffectiveTargetType = (job) => {
+  if (!job) return job;
+  if (typeof job.toObject === "function") {
+    const serialized = job.toObject();
+    serialized.targetType = job.getTargetType?.() ?? job.targetType;
+    return serialized;
+  }
+  return {
+    ...job,
+    targetType: job.targetType ?? (job.atmId ? "ATM" : undefined),
+  };
+};
+
+export const captureBranchTargetSnapshot = async (branchId, session) => {
+  const branchQuery = Branch.findById(branchId)
+    .populate("bankId", "bankName bankCode isActive")
+    .populate("regionId", "name isActive geographyStatus bankId")
+    .populate("districtId", "districtName isActive geographyStatus bankId regionId");
+  if (session) branchQuery.session(session);
+  const branch = await branchQuery;
+
+  if (!branch || branch.isDeleted) {
+    throw new ApiError(404, "Branch not found");
+  }
+  if (!branch.isActive) {
+    throw new ApiError(400, "Branch is inactive");
+  }
+  if (
+    !branch.branchCode ||
+    !branch.branchName ||
+    !branch.address ||
+    !branch.city
+  ) {
+    throw new ApiError(400, "Branch required details are incomplete");
+  }
+  const locationConfigured = Boolean(branch.locationConfigured);
+  const location = branch.location;
+  const coordinates = location?.coordinates;
+  const hasLocationData =
+    location?.type !== undefined ||
+    (Array.isArray(coordinates) && coordinates.length > 0);
+  if (
+    (locationConfigured || hasLocationData) &&
+    (location?.type !== "Point" ||
+      !Array.isArray(coordinates) ||
+      coordinates.length !== 2 ||
+      !Number.isFinite(coordinates[0]) ||
+      !Number.isFinite(coordinates[1]) ||
+      coordinates[0] < -180 ||
+      coordinates[0] > 180 ||
+      coordinates[1] < -90 ||
+      coordinates[1] > 90)
+  ) {
+    throw new ApiError(400, "Branch GPS coordinates are invalid");
+  }
+
+  const bank = branch.bankId;
+  const bankId = bank?._id ?? bank;
+  if (!bankId || !bank?.bankName) {
+    throw new ApiError(400, "Branch Bank details are incomplete");
+  }
+  if (bank.isActive === false) {
+    throw new ApiError(400, "Branch Bank is inactive");
+  }
+
+  let regionId;
+  let regionName;
+  let districtId;
+  let districtName;
+  if (branch.geographyStatus === "MAPPED") {
+    const region = branch.regionId;
+    const district = branch.districtId;
+    regionId = region?._id ?? region;
+    districtId = district?._id ?? district;
+    if (
+      !regionId ||
+      !districtId ||
+      !region?.name ||
+      !district?.districtName
+    ) {
+      throw new ApiError(400, "Branch geography details are incomplete");
+    }
+    if (region.isActive === false || district.isActive === false) {
+      throw new ApiError(400, "Branch geography is inactive");
+    }
+    if (region.geographyStatus !== "MAPPED" || district.geographyStatus !== "MAPPED") {
+      throw new ApiError(400, "Branch geography is not mapped");
+    }
+    if (String(region.bankId ?? bankId) !== String(bankId)) {
+      throw new ApiError(400, "Branch Region does not belong to the Branch Bank");
+    }
+    if (String(district.bankId ?? bankId) !== String(bankId)) {
+      throw new ApiError(400, "Branch District does not belong to the Branch Bank");
+    }
+    if (String(district.regionId ?? regionId) !== String(regionId)) {
+      throw new ApiError(400, "Branch District does not belong to the Branch Region");
+    }
+    regionName = region.name;
+    districtName = district.districtName;
+  } else if (branch.regionId || branch.districtId) {
+    throw new ApiError(
+      400,
+      "Branch Region and District must both be absent or both be mapped",
+    );
+  }
+
+  return {
+    branchId: branch._id,
+    branchCode: branch.branchCode,
+    branchName: branch.branchName,
+    address: branch.address,
+    city: branch.city,
+    bankId,
+    bankName: bank.bankName,
+    ...(regionId ? { regionId, regionName } : {}),
+    ...(districtId ? { districtId, districtName } : {}),
+    locationConfigured,
+    ...(locationConfigured
+      ? {
+          location: {
+            type: "Point",
+            coordinates: [...coordinates],
+          },
+        }
+      : {}),
+    ...(locationConfigured && branch.locationCapturedAt
+      ? { locationCapturedAt: branch.locationCapturedAt }
+      : {}),
+    ...(locationConfigured &&
+    branch.locationAccuracy !== null &&
+    branch.locationAccuracy !== undefined
+      ? { locationAccuracy: branch.locationAccuracy }
+      : {}),
+    capturedAt: new Date(),
+  };
+};
+
 // ============================================
 // 1. CREATE JOB
 // ============================================
@@ -430,13 +589,83 @@ export const createJob = asyncHandler(async (req, res) => {
   const {
     title,
     description,
+    targetType,
     atmId,
+    branchId,
     complaintId,
     customerId,
     workType,
     acSubType,
     priority,
   } = req.body;
+
+  if (targetType === "BRANCH") {
+    const branch = await Branch.findById(branchId).select(
+      "bankId regionId districtId isActive isDeleted",
+    );
+    if (!branch || branch.isDeleted) {
+      throw new ApiError(404, "Branch not found");
+    }
+    if (!branch.isActive) {
+      throw new ApiError(400, "Branch is inactive");
+    }
+
+    const jobId = await generateJobId();
+    const job = await withGeographyFence(
+      {
+        bankIds: branch.bankId ? [branch.bankId] : [],
+        regionIds: branch.regionId ? [branch.regionId] : [],
+        districtIds: branch.districtId ? [branch.districtId] : [],
+      },
+      async (session) => {
+        const branchSnapshot = await captureBranchTargetSnapshot(
+          branchId,
+          session,
+        );
+        const jobData = {
+          targetType: "BRANCH",
+          jobId,
+          jobNumber: jobId,
+          title,
+          description,
+          branchId,
+          branchSnapshot,
+          workType: workType || "repair",
+          ...(acSubType ? { acSubType } : {}),
+          priority: priority || "medium",
+          status: JOB_STATUS.PENDING,
+          createdBy: req.user._id,
+        };
+        const [createdJob] = await Job.create([jobData], { session });
+        return createdJob;
+      },
+    );
+
+    await logJobHistory({
+      jobId: job._id,
+      action: "created",
+      toStatus: JOB_STATUS.PENDING,
+      performedBy: req.user._id,
+      details: { title, branchId },
+      req,
+    });
+
+    const populatedJob = await Job.findById(job._id)
+      .populate("branchId", "branchCode branchName address city bankId regionId districtId location locationConfigured")
+      .populate("createdBy", "firstName lastName");
+
+    await publishJobUpdated({ job: populatedJob, action: "created" });
+
+    return res
+      .status(201)
+      .json(
+        new ApiResponse(
+          201,
+          withEffectiveTargetType(populatedJob),
+          "Job created successfully",
+        ),
+      );
+  }
 
   const atm = await ATM.findById(atmId);
   if (!atm || atm.isDeleted) throw new ApiError(404, "ATM not found");
@@ -454,6 +683,7 @@ export const createJob = asyncHandler(async (req, res) => {
       throw new ApiError(400, "Customer must match the ATM's assigned customer");
     }
     const jobData = {
+      targetType: "ATM",
       jobId,
       jobNumber: jobId,
       title,
@@ -500,7 +730,13 @@ export const createJob = asyncHandler(async (req, res) => {
 
   return res
     .status(201)
-    .json(new ApiResponse(201, populatedJob, "Job created successfully"));
+    .json(
+      new ApiResponse(
+        201,
+        withEffectiveTargetType(populatedJob),
+        "Job created successfully",
+      ),
+    );
 });
 
 // ============================================
@@ -1186,6 +1422,8 @@ export const getAllJobs = asyncHandler(async (req, res) => {
     workType,
     employeeId,
     atmId,
+    targetType,
+    branchId,
     customerId,
     bank,
     bankId,
@@ -1196,12 +1434,15 @@ export const getAllJobs = asyncHandler(async (req, res) => {
     page = 1,
     limit = 10,
     search,
-  } = req.query;
+  } = req.validatedQuery ?? req.query;
   const isAdmin = ["admin", "superAdmin"].includes(req.user.userType);
   const isCustomer = req.user.userType === "customer";
   const customer = isCustomer
     ? await getActiveCustomerForUser(req.user)
     : null;
+  if (isCustomer && (targetType === "BRANCH" || branchId)) {
+    throw new ApiError(403, "Branch Jobs are not available to customers");
+  }
   if (
     isCustomer &&
     status !== undefined &&
@@ -1239,6 +1480,7 @@ export const getAllJobs = asyncHandler(async (req, res) => {
   if (workType) query.workType = workType;
   if (employeeId && isAdmin) query.assignedEmployeeId = employeeId;
   if (atmId) query.atmId = atmId;
+  if (branchId) query.branchId = branchId;
   if (customerId && isAdmin) query.customerId = customerId;
 
   if (fromDate || toDate) {
@@ -1279,6 +1521,31 @@ export const getAllJobs = asyncHandler(async (req, res) => {
     query.atmId = atmId;
   }
 
+  if (branchId && !/^[0-9a-fA-F]{24}$/.test(branchId)) {
+    throw new ApiError(400, "Invalid branchId");
+  }
+  const targetConditions = [];
+  if (targetType === "ATM") {
+    targetConditions.push({
+      $or: [
+        { targetType: "ATM" },
+        { targetType: { $exists: false }, atmId: { $exists: true } },
+      ],
+    });
+  } else if (targetType === "BRANCH") {
+    targetConditions.push({ targetType: "BRANCH" });
+  } else if (isCustomer) {
+    targetConditions.push({
+      $or: [
+        { targetType: "ATM" },
+        { targetType: { $exists: false }, atmId: { $exists: true } },
+      ],
+    });
+  }
+  if (targetConditions.length > 0) {
+    query.$and = targetConditions;
+  }
+
   if (search) {
     const matchingATMIds = await ATM.distinct("_id", {
       isDeleted: false,
@@ -1310,6 +1577,10 @@ export const getAllJobs = asyncHandler(async (req, res) => {
     .populate(
       "atmId",
       "atmId clientAtmId locationName bank address districtId regionId",
+    )
+    .populate(
+      "branchId",
+      "branchCode branchName address city bankId regionId districtId location locationConfigured",
     )
     .populate("assignedEmployeeId", "firstName lastName employeeCode")
     // .populate("complaintId", "complaintNumber title")
@@ -1343,7 +1614,9 @@ export const getAllJobs = asyncHandler(async (req, res) => {
     new ApiResponse(
       200,
       {
-        jobs: isCustomer ? jobs.map(toCustomerSafeJob) : jobs,
+        jobs: isCustomer
+          ? jobs.map((job) => withEffectiveTargetType(toCustomerSafeJob(job)))
+          : jobs.map(withEffectiveTargetType),
         pagination: {
           page: parseInt(page),
           limit: parseInt(limit),
@@ -1386,6 +1659,10 @@ export const getJobById = asyncHandler(async (req, res) => {
       "atmId",
       "atmId clientAtmId locationName bank address districtId regionId location locationConfigured locationRequestWindowOpen",
     )
+    .populate(
+      "branchId",
+      "branchCode branchName address city bankId regionId districtId location locationConfigured locationCapturedAt locationAccuracy",
+    )
     .populate("assignedEmployeeId", "firstName lastName phoneNumber")
     .populate("reassignmentHistory.fromEmployee", "firstName lastName")
     .populate("reassignmentHistory.toEmployee", "firstName lastName")
@@ -1415,7 +1692,11 @@ export const getJobById = asyncHandler(async (req, res) => {
     return res
       .status(200)
       .json(
-        new ApiResponse(200, toCustomerSafeJob(job), "Job fetched successfully"),
+        new ApiResponse(
+          200,
+          withEffectiveTargetType(toCustomerSafeJob(job)),
+          "Job fetched successfully",
+        ),
       );
   }
 
@@ -1423,7 +1704,13 @@ export const getJobById = asyncHandler(async (req, res) => {
 
   return res
     .status(200)
-    .json(new ApiResponse(200, responseJob, "Job fetched successfully"));
+    .json(
+      new ApiResponse(
+        200,
+        withEffectiveTargetType(responseJob),
+        "Job fetched successfully",
+      ),
+    );
 });
 
 // ============================================
@@ -1433,15 +1720,41 @@ export const getMyJobs = asyncHandler(async (req, res) => {
   if (req.user.userType !== "employee")
     throw new ApiError(403, "Only employees");
 
-  const { status, page = 1, limit = 10 } = req.query;
+  const {
+    status,
+    targetType,
+    branchId,
+    page = 1,
+    limit = 10,
+  } = req.validatedQuery ?? req.query;
   const query = { assignedEmployeeId: req.user._id, isDeleted: false };
   if (status) query.status = status;
+  if (branchId) {
+    if (!/^[0-9a-fA-F]{24}$/.test(branchId)) {
+      throw new ApiError(400, "Invalid branchId");
+    }
+    query.branchId = branchId;
+  }
+  if (targetType === "ATM") {
+    query.$and = [{
+      $or: [
+        { targetType: "ATM" },
+        { targetType: { $exists: false }, atmId: { $exists: true } },
+      ],
+    }];
+  } else if (targetType === "BRANCH") {
+    query.targetType = "BRANCH";
+  }
 
   const skip = (parseInt(page) - 1) * parseInt(limit);
   const jobs = await Job.find(query)
     .populate(
       "atmId",
       "atmId clientAtmId locationName bank address districtId regionId",
+    )
+    .populate(
+      "branchId",
+      "branchCode branchName address city bankId regionId districtId location locationConfigured",
     )
     .populate("complaintId", "complaintNumber title")
     .sort({ createdAt: -1 })
@@ -1450,8 +1763,24 @@ export const getMyJobs = asyncHandler(async (req, res) => {
 
   const total = await Job.countDocuments(query);
 
+  const statusCountMatch = {
+    assignedEmployeeId: req.user._id,
+    isDeleted: false,
+  };
+  if (branchId) statusCountMatch.branchId = branchId;
+  if (targetType === "ATM") {
+    statusCountMatch.$and = [{
+      $or: [
+        { targetType: "ATM" },
+        { targetType: { $exists: false }, atmId: { $exists: true } },
+      ],
+    }];
+  } else if (targetType === "BRANCH") {
+    statusCountMatch.targetType = "BRANCH";
+  }
+
   const statusCounts = await Job.aggregate([
-    { $match: { assignedEmployeeId: req.user._id, isDeleted: false } },
+    { $match: statusCountMatch },
     { $group: { _id: "$status", count: { $sum: 1 } } },
   ]);
 
@@ -1459,7 +1788,7 @@ export const getMyJobs = asyncHandler(async (req, res) => {
     new ApiResponse(
       200,
       {
-        jobs,
+        jobs: jobs.map(withEffectiveTargetType),
         statusCounts: statusCounts.reduce((acc, curr) => {
           acc[curr._id] = curr.count;
           return acc;

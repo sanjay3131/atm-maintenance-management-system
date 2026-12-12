@@ -47,6 +47,7 @@ export interface JobATM {
   bank?: string;
   districtId?: string;
   regionId?: string;
+  assignedEmployeeId?: Array<string | JobUser | null>;
   locationConfigured?: boolean;
   locationRequestApproved?: boolean;
   locationRequestWindowOpen?: boolean;
@@ -54,6 +55,40 @@ export interface JobATM {
     type?: "Point";
     coordinates?: [number, number];
   };
+}
+
+export interface JobBranch {
+  _id: string;
+  branchCode?: string;
+  branchName?: string;
+  address?: string;
+  city?: string;
+  bankId?: string;
+  regionId?: string;
+  districtId?: string;
+  locationConfigured?: boolean;
+}
+
+export interface JobBranchSnapshot {
+  branchId: string;
+  branchCode: string;
+  branchName: string;
+  address: string;
+  city: string;
+  bankId: string;
+  bankName: string;
+  regionId?: string;
+  regionName?: string;
+  districtId?: string;
+  districtName?: string;
+  locationConfigured: boolean;
+  location?: {
+    type: "Point";
+    coordinates: [number, number];
+  };
+  locationCapturedAt?: string;
+  locationAccuracy?: number;
+  capturedAt: string;
 }
 
 export interface JobUser {
@@ -149,6 +184,7 @@ export type JobHistoryAction =
   | "created"
   | "assigned"
   | "status_changed"
+  | "admin_completed_without_photos"
   | "photo_uploaded"
   | "gps_validated"
   | "reassigned"
@@ -189,7 +225,10 @@ export interface Job {
   jobNumber?: string;
   title: string;
   description?: string;
-  atmId: JobATM | string | null;
+  targetType?: "ATM" | "BRANCH";
+  atmId?: JobATM | string | null;
+  branchId?: JobBranch | string | null;
+  branchSnapshot?: JobBranchSnapshot;
   complaintId?: JobComplaint | string | null;
   customerId?: JobCustomer | string | null;
   assignedEmployeeId?: JobUser | string | null;
@@ -205,6 +244,8 @@ export interface Job {
   acceptedAt?: string | null;
   startedAt?: string | null;
   completedAt?: string | null;
+  completionMethod?: "EMPLOYEE_EVIDENCE" | "ADMIN_WITHOUT_PHOTOS";
+  completionNotes?: string;
   verifiedAt?: string | null;
   approvedAt?: string | null;
   closedAt?: string | null;
@@ -286,16 +327,29 @@ export interface MyJobPerformance {
   };
 }
 
-export interface CreateJobData {
+interface CreateJobDataFields {
   title: string;
-  atmId: string;
   description?: string;
-  complaintId?: string;
-  customerId?: string;
   workType?: SelectableJobWorkType;
   acSubType?: AcSubType;
   priority?: JobPriority;
 }
+
+export type CreateJobData =
+  | (CreateJobDataFields & {
+      targetType: "ATM";
+      atmId: string;
+      branchId?: never;
+      complaintId?: string;
+      customerId?: string;
+    })
+  | (CreateJobDataFields & {
+      targetType: "BRANCH";
+      branchId: string;
+      atmId?: never;
+      complaintId?: never;
+      customerId?: never;
+    });
 
 export interface UpdateJobData {
   title: string;

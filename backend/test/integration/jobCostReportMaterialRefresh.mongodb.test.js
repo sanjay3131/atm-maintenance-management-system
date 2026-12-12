@@ -105,6 +105,7 @@ const createFixture = async ({ admin, employee, report = true } = {}) => {
       jobId: `REFRESH-${suffix}`,
       title: "Refresh integration Job",
       description: "Dedicated material refresh integration fixture",
+      targetType: "ATM",
       atmId: objectId(),
       assignedEmployeeId: employee._id,
       status: "IN_PROGRESS",

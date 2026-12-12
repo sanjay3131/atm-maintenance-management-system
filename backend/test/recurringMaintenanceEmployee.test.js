@@ -283,6 +283,7 @@ test("generator assigns selected Employee's linked User ID despite multiple ATM 
   await withGeneratorMocks({}, async ({ result, createdJobs }) => {
     assert.equal(result.created, 1);
     assert.equal(result.skippedMultipleAssignments, 0);
+    assert.equal(createdJobs[0].targetType, "ATM");
     assert.equal(createdJobs[0].assignedEmployeeId, userId);
   });
 });

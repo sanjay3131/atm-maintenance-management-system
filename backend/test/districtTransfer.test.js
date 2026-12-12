@@ -5,6 +5,7 @@ import mongoose from "mongoose";
 import AMC from "../src/modules/amc/amc.model.js";
 import ATM from "../src/modules/atms/atm.model.js";
 import Bank from "../src/modules/banks/bank.model.js";
+import Branch from "../src/modules/branches/branch.model.js";
 import District from "../src/modules/districts/district.models.js";
 import DistrictTransferAudit from "../src/modules/districts/districtTransferAudit.model.js";
 import Employee from "../src/modules/employees/employee.model.js";
@@ -75,7 +76,9 @@ function makeQuery(getValue, sessions) {
 
 function createTransactionMocks({
   failATMUpdate = false,
+  failBranchUpdate = false,
   incompleteATMUpdate = false,
+  incompleteBranchUpdate = false,
   failDistrictUpdate = false,
   atmMatchedCount,
   duplicateName = false,
@@ -84,6 +87,7 @@ function createTransactionMocks({
   mismatchedATMRegionId,
   failRegionFence = false,
   atms,
+  branches = [],
   jobs = [],
   amcs = [],
 } = {}) {
@@ -139,17 +143,24 @@ function createTransactionMocks({
           isDeleted: false,
         },
       ],
+    branches,
     audits: [],
   };
   const sessions = [];
   const fenceOrder = [];
   const atmFilters = [];
+  const branchFilters = [];
   const blockerFilters = { jobs: [], amcs: [] };
   const matchesATMFilter = (atm, filter) =>
     String(atm.districtId) === String(filter.districtId) &&
     atm.isDeleted !== true &&
     (!filter._id ||
       filter._id.$in.some((id) => String(id) === String(atm._id)));
+  const matchesBranchFilter = (branch, filter) =>
+    String(branch.districtId) === String(filter.districtId) &&
+    branch.isDeleted !== true &&
+    (!filter._id ||
+      filter._id.$in.some((id) => String(id) === String(branch._id)));
   const transactionSession = {
     async withTransaction(operation) {
       const before = structuredClone(state);
@@ -285,6 +296,37 @@ function createTransactionMocks({
       },
     ],
     [
+      Branch,
+      "find",
+      (filter) => {
+        branchFilters.push(filter);
+        return makeQuery(
+          () =>
+            state.branches
+              .filter((branch) => matchesBranchFilter(branch, filter))
+              .map((branch) => ({ ...branch })),
+          sessions,
+        );
+      },
+    ],
+    [
+      Branch,
+      "updateMany",
+      async (filter, update, options) => {
+        sessions.push(options.session);
+        state.branchUpdate = { filter, update };
+        const affected = state.branches.filter((branch) =>
+          matchesBranchFilter(branch, filter),
+        );
+        const updated = incompleteBranchUpdate ? affected.slice(0, 0) : affected;
+        for (const branch of updated) Object.assign(branch, update.$set);
+        if (failBranchUpdate) {
+          throw new Error("Injected Branch update failure");
+        }
+        return { matchedCount: affected.length };
+      },
+    ],
+    [
       Job,
       "find",
       (filter) => {
@@ -325,6 +367,7 @@ function createTransactionMocks({
     overrides,
     fenceOrder,
     atmFilters,
+    branchFilters,
     blockerFilters,
   };
 }
@@ -488,7 +531,28 @@ const request = {
 
 test("district transfer atomically updates the parent, ATMs, and audit", async () => {
   const { state, sessions, transactionSession, overrides, fenceOrder } =
-    createTransactionMocks();
+    createTransactionMocks({
+      branches: [
+        {
+          _id: "64b000000000000000000008",
+          branchCode: "BR-001",
+          districtId,
+          regionId: sourceRegionId,
+          bankId,
+          geographyStatus: "MAPPED",
+          isDeleted: false,
+        },
+        {
+          _id: "64b000000000000000000009",
+          branchCode: "BR-DELETED",
+          districtId,
+          regionId: sourceRegionId,
+          bankId,
+          geographyStatus: "MAPPED",
+          isDeleted: true,
+        },
+      ],
+    });
 
   await withOverrides(overrides, async () => {
     const response = await invoke(transferDistrict, request);
@@ -496,6 +560,7 @@ test("district transfer atomically updates the parent, ATMs, and audit", async (
     assert.equal(response.status, 200);
     assert.equal(response.body.data._id, "audit-001");
     assert.equal(response.body.data.affectedATMCount, 2);
+    assert.equal(response.body.data.affectedBranchCount, 1);
     assert.equal(state.district.regionId, destinationRegionId);
     assert.ok(
       state.atms
@@ -505,9 +570,14 @@ test("district transfer atomically updates the parent, ATMs, and audit", async (
             atm.regionId === destinationRegionId && atm.bankId === bankId,
         ),
     );
+    assert.equal(state.branches[0].regionId, destinationRegionId);
+    assert.equal(state.branches[0].updatedBy, userId);
+    assert.equal(state.branches[1].regionId, sourceRegionId);
     assert.equal(state.audits.length, 1);
     assert.equal(state.audits[0].fromRegionId, sourceRegionId);
     assert.equal(state.audits[0].toRegionId, destinationRegionId);
+    assert.equal(state.audits[0].affectedATMCount, 2);
+    assert.equal(state.audits[0].affectedBranchCount, 1);
     assert.ok(
       sessions.length > 0 && sessions.every((session) => session === transactionSession),
       "all transactional reads and writes must use the fence transaction session",
@@ -670,7 +740,19 @@ test("district transfer detects legacy non-deleted Jobs and AMCs as blockers", a
 });
 
 test("district transfer publishes its event after the transaction commits", async () => {
-  const { state, overrides } = createTransactionMocks();
+  const { state, overrides } = createTransactionMocks({
+    branches: [
+      {
+        _id: "64b000000000000000000008",
+        branchCode: "BR-001",
+        districtId,
+        regionId: sourceRegionId,
+        bankId,
+        geographyStatus: "MAPPED",
+        isDeleted: false,
+      },
+    ],
+  });
   const io = await createSocketServerForTest();
   const emittedEvents = [];
   io.to = (room) => ({
@@ -704,6 +786,7 @@ test("district transfer publishes its event after the transaction commits", asyn
         fromRegionId: sourceRegionId,
         toRegionId: destinationRegionId,
         affectedATMCount: state.atms.length,
+        affectedBranchCount: 1,
       });
 
       assert.equal(emitted.stateAtEmission.district.regionId, destinationRegionId);
@@ -719,6 +802,10 @@ test("district transfer publishes its event after the transaction commits", asyn
       assert.equal(
         emitted.stateAtEmission.audits[0].toRegionId,
         destinationRegionId,
+      );
+      assert.equal(
+        emitted.stateAtEmission.audits[0].affectedBranchCount,
+        1,
       );
     });
   } finally {
@@ -744,7 +831,6 @@ test("district transfer rolls back the parent, ATM updates, and audit on update 
         /Injected ATM update failure/,
       );
     });
-
     assert.deepEqual(emittedEvents, []);
     assert.equal(state.district.regionId, sourceRegionId);
     assert.ok(state.atms.every((atm) => atm.regionId === sourceRegionId));
@@ -752,6 +838,64 @@ test("district transfer rolls back the parent, ATM updates, and audit on update 
   } finally {
     await closeSocketServer();
   }
+});
+
+test("district transfer rolls back Branch changes when the Branch update fails", async () => {
+  const { state, overrides } = createTransactionMocks({
+    failBranchUpdate: true,
+    branches: [
+      {
+        _id: "64b000000000000000000008",
+        branchCode: "BR-001",
+        districtId,
+        regionId: sourceRegionId,
+        bankId,
+        geographyStatus: "MAPPED",
+        isDeleted: false,
+      },
+    ],
+  });
+
+  await withOverrides(overrides, async () => {
+    await assert.rejects(
+      invoke(transferDistrict, request),
+      /Injected Branch update failure/,
+    );
+  });
+
+  assert.equal(state.district.regionId, sourceRegionId);
+  assert.ok(state.atms.every((atm) => atm.regionId === sourceRegionId));
+  assert.equal(state.branches[0].regionId, sourceRegionId);
+  assert.equal(state.audits.length, 0);
+});
+
+test("district transfer rolls back when Branch geography verification fails", async () => {
+  const { state, overrides } = createTransactionMocks({
+    incompleteBranchUpdate: true,
+    branches: [
+      {
+        _id: "64b000000000000000000008",
+        branchCode: "BR-001",
+        districtId,
+        regionId: sourceRegionId,
+        bankId,
+        geographyStatus: "MAPPED",
+        isDeleted: false,
+      },
+    ],
+  });
+
+  await withOverrides(overrides, async () => {
+    await assert.rejects(
+      invoke(transferDistrict, request),
+      /Branch geography verification failed/,
+    );
+  });
+
+  assert.equal(state.district.regionId, sourceRegionId);
+  assert.ok(state.atms.every((atm) => atm.regionId === sourceRegionId));
+  assert.equal(state.branches[0].regionId, sourceRegionId);
+  assert.equal(state.audits.length, 0);
 });
 
 test("district transfer rolls back when acquiring a Region fence fails", async () => {

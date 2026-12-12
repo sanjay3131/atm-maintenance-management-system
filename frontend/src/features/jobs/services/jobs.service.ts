@@ -36,6 +36,11 @@ export interface CompleteJobData {
   outsourcedCleanerName?: string;
 }
 
+export interface CompleteJobWithoutPhotosData {
+  completedWithoutPhotos: true;
+  completionNotes: string;
+}
+
 export interface UploadJobPhotoResponse {
   status: "uploaded" | "finalized";
   clientPhotoId: string;
@@ -349,6 +354,18 @@ export const completeJob = async (
 ): Promise<Job> => {
   const response = await api.put<{ data: Job }>(
     `/jobs/${jobId}/complete`,
+    data,
+  );
+
+  return response.data.data;
+};
+
+export const completeJobWithoutPhotos = async (
+  jobId: string,
+  data: CompleteJobWithoutPhotosData,
+): Promise<Job> => {
+  const response = await api.put<{ data: Job }>(
+    `/jobs/${jobId}/complete-without-photos`,
     data,
   );
 

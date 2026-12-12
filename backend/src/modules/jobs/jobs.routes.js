@@ -13,6 +13,7 @@ import {
   verifyJobSchema,
   approveJobSchema,
   cancelJobSchema,
+  jobFilterSchema,
 } from "./jobs.validation.js";
 import {
   createRecurringMaintenancePlanSchema,
@@ -138,6 +139,7 @@ router.get(
   "/",
   verifyAccessToken,
   authorizeRoles("admin", "superAdmin", "employee", "customer"),
+  validateRequest(jobFilterSchema, "query"),
   getAllJobs,
 );
 router.put(
@@ -213,6 +215,7 @@ router.get(
   "/my-jobs",
   verifyAccessToken,
   authorizeRoles("employee"),
+  validateRequest(jobFilterSchema, "query"),
   getMyJobs,
 );
 router.put(

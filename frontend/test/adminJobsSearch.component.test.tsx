@@ -104,6 +104,28 @@ function jobResults(
   };
 }
 
+function branchJobResults(): JobsListResponse {
+  const response = jobResults("Branch job");
+  response.jobs[0] = {
+    ...response.jobs[0],
+    atmId: undefined,
+    targetType: "BRANCH",
+    branchId: null,
+    branchSnapshot: {
+      branchId: "branch-id",
+      branchCode: "BR-001",
+      branchName: "Central Branch",
+      address: "10 Main Road",
+      city: "Example City",
+      bankId: "bank-id",
+      bankName: "Example Bank",
+      locationConfigured: false,
+      capturedAt: "2026-01-01T00:00:00.000Z",
+    },
+  };
+  return response;
+}
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((resolvePromise) => {
@@ -153,6 +175,17 @@ describe("Admin Jobs search loading behavior", () => {
     });
 
     expect(await screen.findByText("Initial job")).toBeTruthy();
+  });
+
+  it("renders a Branch target from its snapshot without an ATM fallback", async () => {
+    mocks.getJobs.mockResolvedValue(branchJobResults());
+
+    renderJobsPage();
+
+    expect(await screen.findByText("BR-001 · Central Branch")).toBeTruthy();
+    expect(screen.getByText("Example City")).toBeTruthy();
+    expect(screen.queryByText("ATM unavailable")).toBeNull();
+    expect(screen.getByRole("button", { name: "Assign" })).toBeTruthy();
   });
 
   it("debounces rapid typing and keeps focus and previous results through the request", async () => {

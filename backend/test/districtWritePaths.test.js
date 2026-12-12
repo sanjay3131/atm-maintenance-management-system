@@ -3,6 +3,7 @@ import test from "node:test";
 import mongoose from "mongoose";
 import ATM from "../src/modules/atms/atm.model.js";
 import Bank from "../src/modules/banks/bank.model.js";
+import Branch from "../src/modules/branches/branch.model.js";
 import District from "../src/modules/districts/district.models.js";
 import Region from "../src/modules/region/region.model.js";
 import {
@@ -367,7 +368,7 @@ test("District update recalculates normalized keys without changing parent refer
   assert.equal(update.value.$set.bankId, undefined);
 });
 
-const createDeactivationMocks = ({ linkedATM } = {}) => {
+const createDeactivationMocks = ({ linkedATM, linkedBranch } = {}) => {
   const district = {
     _id: "64b000000000000000000020",
     bankId,
@@ -517,6 +518,27 @@ const createDeactivationMocks = ({ linkedATM } = {}) => {
       }),
     ],
     [
+      Branch,
+      "findOne",
+      (filter) => ({
+        select() {
+          calls.push({ type: "branch-filter", filter });
+          return this;
+        },
+        session(value) {
+          calls.push({ type: "branch-session", session: value });
+          return this;
+        },
+        lean() {
+          return Promise.resolve(
+            linkedBranch && linkedBranch.isDeleted !== true
+              ? linkedBranch
+              : null,
+          );
+        },
+      }),
+    ],
+    [
       District,
       "findByIdAndUpdate",
       async (id, update, options) => {
@@ -586,6 +608,8 @@ for (const path of ["delete", "patch"]) {
     const regionFence = calls.find((call) => call.type === "region-fence");
     const atmLookup = calls.find((call) => call.type === "atm-filter");
     const atmSession = calls.find((call) => call.type === "atm-session");
+    const branchLookup = calls.find((call) => call.type === "branch-filter");
+    const branchSession = calls.find((call) => call.type === "branch-session");
     const update = calls.find((call) => call.type === "district-update");
     assert.equal(fence.session, session);
     if (path === "patch") {
@@ -598,6 +622,11 @@ for (const path of ["delete", "patch"]) {
     assert.equal(atmLookup.filter.districtId, "64b000000000000000000020");
     assert.equal(atmLookup.filter.isDeleted.$ne, true);
     assert.equal(atmSession.session, session);
+    assert.deepEqual(branchLookup.filter, {
+      districtId: "64b000000000000000000020",
+      isDeleted: { $ne: true },
+    });
+    assert.equal(branchSession.session, session);
     assert.equal(update.options.session, session);
     assert.ok(
       calls.findIndex((call) => call.type === "fence") <
@@ -607,6 +636,25 @@ for (const path of ["delete", "patch"]) {
       calls.findIndex((call) => call.type === "atm-filter") <
         calls.findIndex((call) => call.type === "district-update"),
     );
+  });
+}
+
+for (const path of ["delete", "patch"]) {
+  test(`District ${path} deactivation blocks a linked non-deleted Branch`, async () => {
+    const { calls, overrides } = createDeactivationMocks({
+      linkedBranch: { _id: "linked-branch", isDeleted: false },
+    });
+    const handler = path === "delete" ? deactivateDistrict : updateDistrict;
+
+    await withOverrides(overrides, async () => {
+      await assert.rejects(
+        invokeDeactivation(path, handler),
+        /Cannot deactivate a District while non-deleted Branches are linked/,
+      );
+    });
+
+    assert.ok(calls.some((call) => call.type === "branch-filter"));
+    assert.ok(!calls.some((call) => call.type === "district-update"));
   });
 }
 

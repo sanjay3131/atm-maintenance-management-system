@@ -10,10 +10,12 @@ import {
 import {
   createJobSchema,
   updateJobSchema,
+  jobFilterSchema,
 } from "../src/modules/jobs/jobs.validation.js";
 
 const validCreateJob = {
   title: "Work order",
+  targetType: "ATM",
   atmId: "64b000000000000000000001",
 };
 
@@ -88,6 +90,75 @@ test("create validation allows all approved work types and rejects legacy select
   }
 });
 
+test("create validation distinguishes ATM and Branch targets", () => {
+  assert.equal(
+    createJobSchema.safeParse({
+      title: "ATM work",
+      targetType: "ATM",
+      atmId: "64b000000000000000000001",
+    }).success,
+    true,
+  );
+  assert.equal(
+    createJobSchema.safeParse({
+      title: "Branch work",
+      targetType: "BRANCH",
+      branchId: "64b000000000000000000004",
+    }).success,
+    true,
+  );
+  assert.equal(
+    createJobSchema.safeParse({ title: "Missing target", atmId: "64b000000000000000000001" }).success,
+    false,
+  );
+  assert.equal(
+    createJobSchema.safeParse({
+      title: "ATM with Branch",
+      targetType: "ATM",
+      atmId: "64b000000000000000000001",
+      branchId: "64b000000000000000000004",
+    }).success,
+    false,
+  );
+  assert.equal(
+    createJobSchema.safeParse({
+      title: "Branch with ATM",
+      targetType: "BRANCH",
+      atmId: "64b000000000000000000001",
+      branchId: "64b000000000000000000004",
+    }).success,
+    false,
+  );
+  assert.equal(
+    createJobSchema.safeParse({
+      title: "Branch snapshot spoof",
+      targetType: "BRANCH",
+      branchId: "64b000000000000000000004",
+      branchSnapshot: { branchName: "Untrusted" },
+    }).success,
+    false,
+  );
+});
+
+test("job retrieval filters validate target type and Branch ID", () => {
+  assert.equal(
+    jobFilterSchema.safeParse({ targetType: "ATM" }).success,
+    true,
+  );
+  assert.equal(
+    jobFilterSchema.safeParse({ targetType: "BRANCH", branchId: "64b000000000000000000004" }).success,
+    true,
+  );
+  assert.equal(
+    jobFilterSchema.safeParse({ targetType: "OTHER" }).success,
+    false,
+  );
+  assert.equal(
+    jobFilterSchema.safeParse({ branchId: "invalid" }).success,
+    false,
+  );
+});
+
 test("backend requires a supported AC sub-type only for AC work", () => {
   assert.equal(
     createJobSchema.safeParse({ ...validCreateJob, workType: "ac" }).success,
@@ -133,6 +204,7 @@ test("Mongoose persists AC subtype and keeps legacy work types valid", async () 
   const required = {
     jobId: "JOB-TEST-001",
     title: "Work order",
+    targetType: "ATM",
     atmId: "64b000000000000000000001",
     createdBy: "64b000000000000000000003",
   };

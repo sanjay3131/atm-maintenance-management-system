@@ -3,6 +3,7 @@ import test from "node:test";
 import mongoose from "mongoose";
 import ATM from "../src/modules/atms/atm.model.js";
 import Bank from "../src/modules/banks/bank.model.js";
+import Branch from "../src/modules/branches/branch.model.js";
 import { deleteBank, updateBank } from "../src/modules/banks/bank.controller.js";
 import District from "../src/modules/districts/district.models.js";
 import { withGeographyFence } from "../src/modules/districts/districtGeography.service.js";
@@ -56,7 +57,7 @@ const makeQuery = (value) => ({
 const isConflict = (message) => (error) =>
   error.statusCode === 409 && message.test(error.message);
 
-const createHarness = ({ region, district, atm } = {}) => {
+const createHarness = ({ region, district, atm, branch } = {}) => {
   const state = {
     bank: { _id: bankId, isActive: true },
     savedWithSession: null,
@@ -116,6 +117,7 @@ const createHarness = ({ region, district, atm } = {}) => {
       [Region, region],
       [District, district],
       [ATM, atm],
+      [Branch, branch],
     ].map(([Model, record]) => [
       Model,
       "findOne",
@@ -160,6 +162,22 @@ for (const [label, field] of [
     );
   });
 }
+
+test("Bank deactivation is blocked while any non-deleted Branch is linked", async () => {
+  const branch = { _id: "branch", isActive: false, isDeleted: false };
+  const { calls, overrides } = createHarness({ branch });
+  await withOverrides(overrides, () =>
+    assert.rejects(
+      invoke(deleteBank, bankRequest),
+      isConflict(/Cannot deactivate the Bank while non-deleted Branches are linked/),
+    ),
+  );
+  const branchQuery = calls.find((call) => call.Model === Branch);
+  assert.deepEqual(branchQuery.filter, {
+    bankId,
+    isDeleted: { $ne: true },
+  });
+});
 
 for (const [status, atm] of [
   ["active", { _id: "atm-active", isDeleted: false, status: "ACTIVE" }],

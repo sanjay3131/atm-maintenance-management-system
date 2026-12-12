@@ -131,6 +131,9 @@ test("scheduled job pipeline uses Asia/Kolkata boundaries and either employee as
     pipeline.some((stage) => stage.$match?._exportBankId),
     true,
   );
+  const projection = pipeline.find((stage) => stage.$project)?.$project;
+  assert.equal(projection.completionMethod, 1);
+  assert.equal(projection.completionNotes, 1);
 });
 
 test("monitoring status filter returns only plans with that current status", () => {
@@ -213,6 +216,8 @@ test("streamed workbook distinguishes missing, valid, and void records and escap
         actualCleanerType: "INTERNAL",
         remarks: "=HYPERLINK(\"https://example.invalid\")",
       },
+      completionMethod: "ADMIN_WITHOUT_PHOTOS",
+      completionNotes: "Bank cleaner confirmed the completed cleaning.",
     },
     {
       status: "REJECTED",
@@ -230,6 +235,7 @@ test("streamed workbook distinguishes missing, valid, and void records and escap
         outsourcedCleanerName: "Cleaner",
         remarks: "Corrected",
       },
+      completionMethod: "EMPLOYEE_EVIDENCE",
     },
   ];
   const monitoringRows = [
@@ -274,13 +280,39 @@ test("streamed workbook distinguishes missing, valid, and void records and escap
     const validityColumn = getColumn(scheduled, "CleaningRecord validity");
     const statusColumn = getColumn(scheduled, "Job status");
     const remarksColumn = getColumn(scheduled, "Remarks");
+    const completionMethodColumn = getColumn(scheduled, "Completion Method");
+    const completionNotesColumn = getColumn(scheduled, "Completion Notes");
     assert.equal(scheduled.getRow(2).getCell(validityColumn).value, "NO_RECORD");
     assert.equal(scheduled.getRow(2).getCell(statusColumn).value, "PENDING");
+    assert.equal(
+      scheduled.getRow(2).getCell(completionMethodColumn).value ?? "",
+      "",
+    );
+    assert.equal(
+      scheduled.getRow(2).getCell(completionNotesColumn).value ?? "",
+      "",
+    );
     assert.equal(scheduled.getRow(3).getCell(validityColumn).value, "VALID");
     assert.equal(scheduled.getRow(4).getCell(validityColumn).value, "VOID");
     assert.equal(
       scheduled.getRow(3).getCell(remarksColumn).value,
       "'=HYPERLINK(\"https://example.invalid\")",
+    );
+    assert.equal(
+      scheduled.getRow(3).getCell(completionMethodColumn).value,
+      "Admin without photos",
+    );
+    assert.equal(
+      scheduled.getRow(3).getCell(completionNotesColumn).value,
+      "Bank cleaner confirmed the completed cleaning.",
+    );
+    assert.equal(
+      scheduled.getRow(4).getCell(completionMethodColumn).value,
+      "Employee evidence",
+    );
+    assert.equal(
+      scheduled.getRow(4).getCell(completionNotesColumn).value ?? "",
+      "",
     );
 
     const monitoring = workbook.getWorksheet("Current Monitoring");

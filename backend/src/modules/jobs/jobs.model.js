@@ -6,6 +6,149 @@ import {
   LEGACY_JOB_WORK_TYPES,
 } from "./jobWorkTypes.js";
 
+const geoJsonPointSchema = new mongoose.Schema(
+  {
+    type: {
+      type: String,
+      enum: ["Point"],
+      required: true,
+      immutable: true,
+    },
+    coordinates: {
+      type: [Number],
+      required: true,
+      immutable: true,
+      validate: {
+        validator: (coordinates) =>
+          Array.isArray(coordinates) &&
+          coordinates.length === 2 &&
+          Number.isFinite(coordinates[0]) &&
+          Number.isFinite(coordinates[1]) &&
+          coordinates[0] >= -180 &&
+          coordinates[0] <= 180 &&
+          coordinates[1] >= -90 &&
+          coordinates[1] <= 90,
+        message:
+          "Coordinates must be valid [longitude, latitude] values",
+      },
+    },
+  },
+  { _id: false },
+);
+
+const branchTargetSnapshotSchema = new mongoose.Schema(
+  {
+    branchId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Branch",
+      required: true,
+      immutable: true,
+    },
+    branchCode: {
+      type: String,
+      required: true,
+      trim: true,
+      maxlength: 50,
+      immutable: true,
+    },
+    branchName: {
+      type: String,
+      required: true,
+      trim: true,
+      maxlength: 150,
+      immutable: true,
+    },
+    address: {
+      type: String,
+      required: true,
+      trim: true,
+      maxlength: 500,
+      immutable: true,
+    },
+    city: {
+      type: String,
+      required: true,
+      trim: true,
+      maxlength: 100,
+      immutable: true,
+    },
+    bankId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Bank",
+      required: true,
+      immutable: true,
+    },
+    bankName: {
+      type: String,
+      required: true,
+      trim: true,
+      immutable: true,
+    },
+    regionId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Region",
+      immutable: true,
+    },
+    regionName: {
+      type: String,
+      trim: true,
+      immutable: true,
+    },
+    districtId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "District",
+      immutable: true,
+    },
+    districtName: {
+      type: String,
+      trim: true,
+      immutable: true,
+    },
+    locationConfigured: {
+      type: Boolean,
+      required: true,
+      immutable: true,
+    },
+    location: {
+      type: geoJsonPointSchema,
+      default: undefined,
+      immutable: true,
+    },
+    locationCapturedAt: {
+      type: Date,
+      immutable: true,
+    },
+    locationAccuracy: {
+      type: Number,
+      min: 0,
+      immutable: true,
+    },
+    capturedAt: {
+      type: Date,
+      required: true,
+      immutable: true,
+    },
+  },
+  { _id: false, strict: true },
+);
+
+branchTargetSnapshotSchema.pre("validate", function validateBranchGeography() {
+  const hasRegion = Boolean(this.regionId);
+  const hasDistrict = Boolean(this.districtId);
+  if (hasRegion !== hasDistrict) {
+    this.invalidate(
+      hasRegion ? "districtId" : "regionId",
+      "Region and District references must both be present or both be absent",
+    );
+  }
+  if (this.locationConfigured && !this.location?.coordinates) {
+    this.invalidate(
+      "location",
+      "A configured Branch location requires GeoJSON coordinates",
+    );
+  }
+});
+
 const recurringMaintenanceSchema = new mongoose.Schema(
   {
     source: {
@@ -86,11 +229,31 @@ const jobSchema = new mongoose.Schema(
     },
 
     // Relationships
+    targetType: {
+      type: String,
+      enum: ["ATM", "BRANCH"],
+      required: function () {
+        return this.isNew;
+      },
+      immutable: true,
+      index: true,
+    },
     atmId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "ATM",
-      required: true,
+      immutable: true,
       index: true,
+    },
+    branchId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Branch",
+      immutable: true,
+      index: true,
+    },
+    branchSnapshot: {
+      type: branchTargetSnapshotSchema,
+      default: undefined,
+      immutable: true,
     },
     geographySnapshot: {
       bankId: { type: mongoose.Schema.Types.ObjectId, ref: "Bank" },
@@ -343,10 +506,76 @@ const jobSchema = new mongoose.Schema(
   },
 );
 
+jobSchema.pre("validate", function validateTargetReferences() {
+  const targetType = this.targetType ?? (this.atmId ? "ATM" : undefined);
+
+  if (!this.isNew && this.isModified("branchSnapshot")) {
+    this.invalidate(
+      "branchSnapshot",
+      "A Job target snapshot cannot be changed after creation",
+    );
+  }
+
+  if (targetType === "ATM") {
+    if (!this.atmId) {
+      this.invalidate("atmId", "ATM Jobs require an ATM reference");
+    }
+    if (this.branchId) {
+      this.invalidate("branchId", "ATM Jobs cannot reference a Branch");
+    }
+    if (this.branchSnapshot) {
+      this.invalidate(
+        "branchSnapshot",
+        "ATM Jobs cannot include a Branch target snapshot",
+      );
+    }
+    return;
+  }
+
+  if (targetType === "BRANCH") {
+    if (this.atmId) {
+      this.invalidate("atmId", "Branch Jobs cannot reference an ATM");
+    }
+    if (!this.branchId) {
+      this.invalidate("branchId", "Branch Jobs require a Branch reference");
+    }
+    if (!this.branchSnapshot) {
+      this.invalidate(
+        "branchSnapshot",
+        "Branch Jobs require a Branch target snapshot",
+      );
+    } else if (
+      this.branchId &&
+      String(this.branchSnapshot.branchId) !== String(this.branchId)
+    ) {
+      this.invalidate(
+        "branchSnapshot.branchId",
+        "Branch snapshot ID must match the Job Branch reference",
+      );
+    }
+    return;
+  }
+
+  if (this.branchId || this.branchSnapshot) {
+    this.invalidate(
+      "targetType",
+      "A Branch reference requires targetType BRANCH",
+    );
+  }
+  if (!this.atmId) {
+    this.invalidate("atmId", "Jobs require exactly one target reference");
+  }
+});
+
+jobSchema.methods.getTargetType = function getTargetType() {
+  return this.targetType ?? (this.atmId ? "ATM" : undefined);
+};
+
 // Indexes
 jobSchema.index({ status: 1, createdAt: -1 });
 jobSchema.index({ assignedEmployeeId: 1, status: 1 });
 jobSchema.index({ atmId: 1, createdAt: -1 });
+jobSchema.index({ branchId: 1, createdAt: -1 });
 jobSchema.index({ customerId: 1, status: 1 });
 jobSchema.index({ isDeleted: 1 });
 jobSchema.index(

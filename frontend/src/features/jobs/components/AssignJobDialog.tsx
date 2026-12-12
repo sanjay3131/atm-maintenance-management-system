@@ -2,8 +2,8 @@ import { useState, type FormEvent } from "react";
 import { isAxiosError } from "axios";
 import { toast } from "sonner";
 import { getATMDisplayId } from "@/features/atms/atmDisplay.utils";
-import { useATMs } from "@/features/atms/hooks/useATMs";
 import { useEmployees } from "@/features/employees/hooks/useEmployees";
+import { useRecurringPlans } from "@/features/recurring-maintenance/hooks/useRecurringPlans";
 import type { Employee } from "@/services/employee.service";
 import { Button } from "@/components/ui/button";
 import {
@@ -50,19 +50,21 @@ export default function AssignJobDialog({
 }: AssignJobDialogProps) {
   const [employeeId, setEmployeeId] = useState("");
   const {
-    data: atms = [],
-    isLoading: isATMsLoading,
-    isError: isATMsError,
-    refetch: refetchATMs,
-    isFetching: isATMsFetching,
-  } = useATMs();
-  const {
     data: employees = [],
     isLoading: isEmployeesLoading,
     isError: isEmployeesError,
     refetch,
     isFetching,
   } = useEmployees();
+  const isRecurringJob = job.recurringMaintenance?.source === "RECURRING";
+  const recurringPlanId = job.recurringMaintenance?.planId;
+  const {
+    data: recurringPlans = [],
+    isLoading: isRecurringPlansLoading,
+    isError: isRecurringPlansError,
+    refetch: refetchRecurringPlans,
+    isFetching: isRecurringPlansFetching,
+  } = useRecurringPlans(isRecurringJob && Boolean(recurringPlanId));
   const assignMutation = useAssignJob();
   const reassignMutation = useReassignJob();
   const isInitialAssignment = job.status === "PENDING";
@@ -70,59 +72,60 @@ export default function AssignJobDialog({
   const [reason, setReason] = useState("");
   const atm =
     typeof job.atmId === "object" && job.atmId !== null ? job.atmId : null;
-  const jobATMId =
-    typeof job.atmId === "object" && job.atmId !== null
-      ? job.atmId._id
-      : job.atmId;
-  const assignedATM = atms.find((option) => option._id === jobATMId);
-  const hasATMEmployeeAssignmentData = Array.isArray(
-    assignedATM?.assignedEmployeeId,
-  );
-  const assignedEmployeeIds = new Set(
-    (hasATMEmployeeAssignmentData ? assignedATM.assignedEmployeeId : [])
-      .map((assignment) =>
-        typeof assignment === "string" ? assignment : assignment?._id,
-      )
-      .filter((id): id is string => Boolean(id))
-      .map((id) => id.toLowerCase()),
-  );
-  const assignableEmployees = employees.filter(
+  const branch =
+    typeof job.branchId === "object" && job.branchId !== null
+      ? job.branchId
+      : null;
+  const branchCode = job.branchSnapshot?.branchCode || branch?.branchCode;
+  const branchName = job.branchSnapshot?.branchName || branch?.branchName;
+  const branchAddress = job.branchSnapshot?.address || branch?.address;
+  const branchCity = job.branchSnapshot?.city || branch?.city;
+  const isBranchJob =
+    job.targetType === "BRANCH" ||
+    Boolean(job.branchId || job.branchSnapshot);
+  const eligibleEmployees = employees.filter(
     (employee) =>
       employee.status === "active" &&
       employee.userId?.status === "active" &&
       employee.userId.userType === "employee" &&
-      Boolean(employee.userId._id) &&
-      assignedEmployeeIds.has(employee._id.toLowerCase()),
+      Boolean(employee.userId._id),
   );
+  const recurringPlan = recurringPlanId
+    ? recurringPlans.find((plan) => plan._id === recurringPlanId)
+    : undefined;
+  const responsibleEmployeeId =
+    typeof recurringPlan?.assignedEmployeeId === "string"
+      ? recurringPlan.assignedEmployeeId
+      : recurringPlan?.assignedEmployeeId?._id;
+  const responsibleEmployee = responsibleEmployeeId
+    ? eligibleEmployees.find(
+        (employee) =>
+          employee._id.toLowerCase() === responsibleEmployeeId.toLowerCase(),
+      )
+    : undefined;
+  const assignableEmployees = isRecurringJob
+    ? responsibleEmployee
+      ? [responsibleEmployee]
+      : []
+    : eligibleEmployees;
   const jobAssignedUserId =
     typeof job.assignedEmployeeId === "object" &&
     job.assignedEmployeeId !== null
       ? job.assignedEmployeeId._id
       : job.assignedEmployeeId;
-  const eligibilityDataLoaded =
-    !isATMsLoading &&
-    !isEmployeesLoading &&
-    !isATMsError &&
-    !isEmployeesError &&
-    Boolean(assignedATM);
   const assignmentDataReady =
-    eligibilityDataLoaded && hasATMEmployeeAssignmentData;
+    !isEmployeesLoading &&
+    !isEmployeesError &&
+    (!isRecurringJob ||
+      (!isRecurringPlansLoading &&
+        !isRecurringPlansFetching &&
+        !isRecurringPlansError &&
+        Boolean(responsibleEmployee)));
   const currentAssignee = assignableEmployees.find(
     (employee) =>
       employee.userId._id.toLowerCase() === jobAssignedUserId?.toLowerCase(),
   );
-  const eligibleByEmployeeId = new Map(
-    assignableEmployees.map((employee) => [
-      employee._id.toLowerCase(),
-      employee,
-    ]),
-  );
-  const firstEligibleEmployee = (assignedATM?.assignedEmployeeId ?? [])
-    .map((assignment) =>
-      typeof assignment === "string" ? assignment : assignment?._id,
-    )
-    .map((id) => (id ? eligibleByEmployeeId.get(id.toLowerCase()) : undefined))
-    .find((employee) => employee !== undefined);
+  const firstEligibleEmployee = assignableEmployees[0];
   const defaultEmployee = currentAssignee ?? firstEligibleEmployee;
   const selectedEmployee = employeeId
     ? assignableEmployees.find(
@@ -135,6 +138,21 @@ export default function AssignJobDialog({
     !isInitialAssignment &&
     job.status !== "REJECTED" &&
     selectedEmployeeId === jobAssignedUserId;
+  const recurringAssignmentMessage = isRecurringJob
+    ? !recurringPlanId
+      ? "This recurring Job has no plan reference. Assignment is unavailable."
+      : isRecurringPlansLoading
+        ? "Loading the recurring plan responsibility..."
+        : isRecurringPlansError
+          ? "Could not load the recurring plan responsibility."
+          : !recurringPlan
+            ? "The recurring plan for this Job could not be found. Assignment is unavailable."
+            : !responsibleEmployeeId
+              ? "The recurring plan has no responsible Employee. Assignment is unavailable."
+              : !responsibleEmployee
+                ? "The responsible Employee is no longer active and eligible. Assignment is unavailable."
+                : null
+    : null;
 
   const handleAssign = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -187,7 +205,7 @@ export default function AssignJobDialog({
         </DialogTitle>
         <DialogDescription className="mt-1">
           {!isInitialAssignment
-            ? "Choose an active employee linked to this ATM. The current employee is selected by default when eligible."
+            ? "Choose an eligible active employee. The current employee is selected by default when eligible."
             : "Select an employee for this pending job."}
         </DialogDescription>
 
@@ -201,16 +219,25 @@ export default function AssignJobDialog({
             <span className="font-medium">{job.title}</span>
           </p>
           <p>
-            <span className="text-muted-foreground">ATM: </span>
+            <span className="text-muted-foreground">
+              {isBranchJob ? "Branch: " : "ATM: "}
+            </span>
             <span className="font-medium">
-              {atm
-                ? [getATMDisplayId(atm), atm.locationName]
-                    .filter(Boolean)
-                    .join(" · ") ||
-                  "ATM details unavailable"
-                : "ATM details unavailable"}
+              {isBranchJob
+                ? [branchCode, branchName].filter(Boolean).join(" · ") ||
+                  "Branch details unavailable"
+                : atm
+                  ? [getATMDisplayId(atm), atm.locationName]
+                      .filter(Boolean)
+                      .join(" · ") || "ATM details unavailable"
+                  : "ATM details unavailable"}
             </span>
           </p>
+          {isBranchJob && (branchAddress || branchCity) && (
+            <p className="text-muted-foreground">
+              {[branchAddress, branchCity].filter(Boolean).join(" · ")}
+            </p>
+          )}
         </div>
 
         <form onSubmit={handleAssign} className="mt-5 space-y-4">
@@ -220,11 +247,13 @@ export default function AssignJobDialog({
               value={selectedEmployeeId || null}
               onValueChange={(value) => setEmployeeId(value ?? "")}
               disabled={
-                isATMsLoading ||
-                isATMsError ||
                 isEmployeesLoading ||
                 isEmployeesError ||
-                !assignedATM ||
+                (isRecurringJob &&
+                  (isRecurringPlansLoading ||
+                    isRecurringPlansFetching ||
+                    isRecurringPlansError ||
+                    !responsibleEmployee)) ||
                 assignableEmployees.length === 0 ||
                 isPending
               }
@@ -232,14 +261,17 @@ export default function AssignJobDialog({
               <SelectTrigger className="w-full">
                 <SelectValue
                   placeholder={
-                    isATMsLoading || isEmployeesLoading
+                    isEmployeesLoading ||
+                    (isRecurringJob &&
+                      (isRecurringPlansLoading || isRecurringPlansFetching))
                       ? "Loading employees..."
-                      : isATMsError || isEmployeesError
+                      : isEmployeesError ||
+                          (isRecurringJob && isRecurringPlansError)
                         ? "Could not load assignment eligibility"
-                        : !assignedATM
-                          ? "Could not find the Job ATM"
+                        : recurringAssignmentMessage
+                          ? "Recurring assignment unavailable"
                           : assignableEmployees.length === 0
-                            ? "No eligible ATM employees"
+                            ? "No active eligible employees"
                             : "Select an employee"
                   }
                 >
@@ -263,39 +295,35 @@ export default function AssignJobDialog({
             </Select>
           </div>
 
-          {isATMsLoading && (
+          {isRecurringJob && isRecurringPlansFetching && (
             <p className="text-sm text-muted-foreground" role="status">
-              Loading ATM assignments...
+              Loading recurring plan responsibility...
             </p>
           )}
 
-          {isATMsError && (
+          {isRecurringJob && isRecurringPlansError && (
             <div className="flex items-center justify-between gap-3 text-sm text-destructive">
-              <span>Could not load the Job ATM assignment list.</span>
+              <span>{recurringAssignmentMessage}</span>
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => void refetchATMs()}
-                disabled={isATMsFetching}
+                onClick={() => void refetchRecurringPlans()}
+                disabled={isRecurringPlansFetching}
               >
-                {isATMsFetching ? "Retrying..." : "Retry"}
+                {isRecurringPlansFetching ? "Retrying..." : "Retry"}
               </Button>
             </div>
           )}
 
-          {!isATMsLoading && !isATMsError && !assignedATM && (
-            <p className="text-sm text-destructive">
-              The Job ATM could not be found. Refresh the page before assigning.
-            </p>
-          )}
-
-          {eligibilityDataLoaded && !hasATMEmployeeAssignmentData && (
-            <p className="text-sm text-destructive">
-              ATM assignment data is unavailable. Refresh the ATM data before
-              assigning.
-            </p>
-          )}
+          {isRecurringJob &&
+            recurringAssignmentMessage &&
+            !isRecurringPlansLoading &&
+            !isRecurringPlansError && (
+              <p className="text-sm text-destructive">
+                {recurringAssignmentMessage}
+              </p>
+            )}
 
           {!isInitialAssignment && (
             <div>
@@ -357,7 +385,7 @@ export default function AssignJobDialog({
             assignmentDataReady &&
             assignableEmployees.length === 0 && (
               <p className="text-sm text-muted-foreground">
-                No active, eligible employees are assigned to this ATM.
+                No active, eligible employees are available.
               </p>
             )}
 
@@ -376,11 +404,11 @@ export default function AssignJobDialog({
                 !selectedEmployee ||
                 isPending ||
                 !assignmentDataReady ||
-                  isUnchangedAssignment ||
-                  (!isInitialAssignment && reason.trim().length < 5)
-                }
-              >
-              {isPending
+                isUnchangedAssignment ||
+                (!isInitialAssignment && reason.trim().length < 5)
+              }
+            >
+                {isPending
                   ? !isInitialAssignment
                     ? "Reassigning..."
                     : "Assigning..."

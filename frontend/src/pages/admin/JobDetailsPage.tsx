@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
+import { useAuth } from "@/features/auth/auth-context";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -38,6 +39,7 @@ import {
   useApproveJob,
   useCancelJob,
   useCloseJob,
+  useCompleteJobWithoutPhotos,
   useHoldJob,
   useStartJob,
   useVerifyJob,
@@ -83,6 +85,14 @@ const CANCELLABLE_STATUSES: JobStatus[] = [
   "PENDING",
   "ASSIGNED",
   "ACCEPTED",
+  "ON_HOLD",
+  "REJECTED",
+];
+const ADMIN_COMPLETION_ELIGIBLE_STATUSES: JobStatus[] = [
+  "PENDING",
+  "ASSIGNED",
+  "ACCEPTED",
+  "IN_PROGRESS",
   "ON_HOLD",
   "REJECTED",
 ];
@@ -145,6 +155,7 @@ function formatHistoryAction(
   const labels: Record<string, Parameters<typeof t>[0]> = {
     created: "Job Created",
     assigned: "Assigned",
+    admin_completed_without_photos: "Admin Completed Without Photos",
     photo_uploaded: "Photo Uploaded",
     gps_validated: "GPS Validated",
     reassigned: "Reassigned",
@@ -280,6 +291,20 @@ function getRawATMId(job?: Job) {
   return job.atmId?._id ?? "";
 }
 
+function getBranch(job?: Job) {
+  if (!job || typeof job.branchId !== "object" || job.branchId === null) {
+    return null;
+  }
+  return job.branchId;
+}
+
+function isBranchJob(job?: Job) {
+  return (
+    job?.targetType === "BRANCH" ||
+    Boolean(job?.branchId || job?.branchSnapshot)
+  );
+}
+
 function getMutationErrorMessage(error: unknown) {
   if (isAxiosError<{ message?: string }>(error)) {
     return error.response?.data?.message || "Could not update this job.";
@@ -293,6 +318,7 @@ export default function JobDetailsPage({
 }: JobDetailsPageProps) {
   const navigate = useNavigate();
   const { language, t } = useEmployeeLanguage();
+  const { user } = useAuth();
   const localize = (label: string) => employeeDisplayLabel(label, t);
   const mutationErrorMessage = (mutationError: unknown) =>
     employeeErrorMessage(
@@ -306,6 +332,10 @@ export default function JobDetailsPage({
   const [isRejectDialogOpen, setIsRejectDialogOpen] = useState(false);
   const [isCancelDialogOpen, setIsCancelDialogOpen] = useState(false);
   const [isEditJobDialogOpen, setIsEditJobDialogOpen] = useState(false);
+  const [isCompleteWithoutPhotosDialogOpen, setIsCompleteWithoutPhotosDialogOpen] =
+    useState(false);
+  const [completedWithoutPhotos, setCompletedWithoutPhotos] = useState(false);
+  const [completionNotes, setCompletionNotes] = useState("");
   const [cancellationReason, setCancellationReason] = useState("");
   const [rejectionAction, setRejectionAction] = useState<
     "verify" | "approve" | null
@@ -318,6 +348,7 @@ export default function JobDetailsPage({
   const verifyMutation = useVerifyJob();
   const approveMutation = useApproveJob();
   const closeMutation = useCloseJob();
+  const completeWithoutPhotosMutation = useCompleteJobWithoutPhotos();
   const {
     data: job,
     isLoading,
@@ -336,7 +367,7 @@ export default function JobDetailsPage({
   const historyQuery = useJobHistory(jobId);
   const { data: atmDetails, isLoading: isATMDetailsLoading } = useATM(
     getRawATMId(job),
-    !readOnly,
+    !readOnly && !isBranchJob(job),
   );
   if (isLoading) return <DetailsSkeleton readOnly={readOnly} />;
 
@@ -392,6 +423,17 @@ export default function JobDetailsPage({
   }
 
   const atm = typeof job.atmId === "object" ? job.atmId : null;
+  const branch = getBranch(job);
+  const branchSnapshot = job.branchSnapshot;
+  const branchCode = branchSnapshot?.branchCode || branch?.branchCode;
+  const branchName = branchSnapshot?.branchName || branch?.branchName;
+  const branchAddress = branchSnapshot?.address || branch?.address;
+  const branchCity = branchSnapshot?.city || branch?.city;
+  const branchBankName = branchSnapshot?.bankName;
+  const branchDistrictName =
+    branchSnapshot?.districtName;
+  const branchRegionName = branchSnapshot?.regionName;
+  const branchTarget = isBranchJob(job);
   const employee =
     typeof job.assignedEmployeeId === "object" ? job.assignedEmployeeId : null;
   const complaint =
@@ -408,6 +450,96 @@ export default function JobDetailsPage({
     verifyMutation.isPending ||
     approveMutation.isPending ||
     closeMutation.isPending;
+  const renderTargetInformation = () => (
+    <Card>
+      <CardHeader>
+        <CardTitle>
+          {branchTarget ? localize("Branch Information") : t("ATM Information")}
+        </CardTitle>
+      </CardHeader>
+      <CardContent>
+        <dl>
+          {branchTarget ? (
+            <>
+              <DetailRow
+                label={localize("Branch Code")}
+                value={formatValue(branchCode)}
+              />
+              <DetailRow
+                label={localize("Branch Name")}
+                value={formatValue(branchName)}
+              />
+              <DetailRow
+                label={t("Address")}
+                value={formatValue(branchAddress)}
+              />
+              <DetailRow
+                label={localize("City")}
+                value={formatValue(branchCity)}
+              />
+              <DetailRow
+                label={t("Bank")}
+                value={formatValue(branchBankName)}
+              />
+              <DetailRow
+                label={t("District")}
+                value={formatValue(branchDistrictName)}
+              />
+              <DetailRow
+                label={t("Region")}
+                value={formatValue(branchRegionName)}
+              />
+            </>
+          ) : (
+            <>
+              <DetailRow
+                label={t("ATM ID")}
+                value={formatValue(getATMDisplayId(atmDetails ?? atm))}
+              />
+              <DetailRow
+                label={t("Location")}
+                value={formatValue(
+                  atmDetails?.locationName || atm?.locationName,
+                )}
+              />
+              <DetailRow
+                label={t("Address")}
+                value={formatValue(atmDetails?.address || atm?.address)}
+              />
+              <DetailRow
+                label={t("Bank")}
+                value={formatValue(
+                  atmDetails?.bankId?.bankName || atm?.bank,
+                )}
+              />
+              <DetailRow
+                label={t("District")}
+                value={formatValue(atmDetails?.districtId?.districtName)}
+              />
+              <DetailRow
+                label={t("Region")}
+                value={formatValue(atmDetails?.regionId?.name)}
+              />
+              <DetailRow
+                label={t("ATM status")}
+                value={formatValue(atmDetails?.status)}
+              />
+              <DetailRow
+                label={t("Installation type")}
+                value={formatValue(atmDetails?.installationType)}
+              />
+              {isATMDetailsLoading && (
+                <DetailRow
+                  label={t("Additional ATM information")}
+                  value={t("Loading...")}
+                />
+              )}
+            </>
+          )}
+        </dl>
+      </CardContent>
+    </Card>
+  );
 
   const runLifecycleAction = (
     mutation: typeof acceptMutation,
@@ -439,6 +571,14 @@ export default function JobDetailsPage({
   const fieldworkProgress = getEmployeeFieldworkProgress(job);
   const employeeScreen = getEmployeeJobDetailsScreen(job.status);
   const isCompleted = employeeScreen === "completed";
+  const canCompleteWithoutPhotos =
+    !readOnly &&
+    (user?.userType === "admin" || user?.userType === "superAdmin") &&
+    job.recurringMaintenance?.source === "RECURRING" &&
+    ["DAILY_CLEANING", "WEEKLY_MOPPING"].includes(
+      job.recurringMaintenance.maintenanceType,
+    ) &&
+    ADMIN_COMPLETION_ELIGIBLE_STATUSES.includes(job.status);
 
   const handleRejectSuccess = () => {
     setIsRejectDialogOpen(false);
@@ -544,6 +684,43 @@ export default function JobDetailsPage({
     );
   };
 
+  const handleCompleteWithoutPhotosDialogChange = (open: boolean) => {
+    if (completeWithoutPhotosMutation.isPending) return;
+    setIsCompleteWithoutPhotosDialogOpen(open);
+    if (!open) {
+      setCompletedWithoutPhotos(false);
+      setCompletionNotes("");
+    }
+  };
+
+  const confirmCompleteWithoutPhotos = () => {
+    const notes = completionNotes.trim();
+    if (
+      !completedWithoutPhotos ||
+      !notes ||
+      completeWithoutPhotosMutation.isPending
+    ) {
+      return;
+    }
+
+    completeWithoutPhotosMutation.mutate(
+      {
+        jobId: job._id,
+        data: { completedWithoutPhotos: true, completionNotes: notes },
+      },
+      {
+        onSuccess: () => {
+          setIsCompleteWithoutPhotosDialogOpen(false);
+          setCompletedWithoutPhotos(false);
+          setCompletionNotes("");
+          toast.success(t("Cleaning completion recorded."));
+        },
+        onError: (mutationError) =>
+          toast.error(mutationErrorMessage(mutationError)),
+      },
+    );
+  };
+
   const openFieldworkControls = () => {
     const controls = document.getElementById("employee-fieldwork-controls");
     if (!(controls instanceof HTMLDetailsElement)) return;
@@ -585,6 +762,16 @@ export default function JobDetailsPage({
         </div>
         {!readOnly && (
           <div className="flex flex-wrap items-center gap-2">
+            {canCompleteWithoutPhotos && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setIsCompleteWithoutPhotosDialogOpen(true)}
+              >
+                <Check />
+                {t("Complete without photos")}
+              </Button>
+            )}
             {job.status !== "CLOSED" && (
               <Button
                 type="button"
@@ -770,13 +957,20 @@ export default function JobDetailsPage({
           <CardContent className="grid min-w-0 gap-3 p-4 pt-0 sm:p-6 sm:pt-0 xl:grid-cols-2">
             <div className="min-w-0 rounded-xl bg-muted/50 p-3 sm:p-4">
               <p className="text-xs font-semibold tracking-wide text-muted-foreground">
-                {t("ATM")}
+                {branchTarget ? localize("Branch") : t("ATM")}
               </p>
               <p className="mt-1 min-w-0 break-words text-sm font-semibold leading-6 text-card-foreground [overflow-wrap:anywhere]">
-                {formatValue(getATMDisplayId(atm))}
-                {atm?.locationName && ` · ${atm.locationName}`}
+                {branchTarget
+                  ? formatValue([branchCode, branchName].filter(Boolean).join(" · "))
+                  : formatValue(getATMDisplayId(atm))}
+                {!branchTarget && atm?.locationName && ` · ${atm.locationName}`}
               </p>
-              {atm?.address && (
+              {branchTarget && (branchAddress || branchCity) && (
+                <p className="mt-1 min-w-0 break-words text-sm leading-5 text-muted-foreground [overflow-wrap:anywhere]">
+                  {[branchAddress, branchCity].filter(Boolean).join(" · ")}
+                </p>
+              )}
+              {!branchTarget && atm?.address && (
                 <p className="mt-1 min-w-0 break-words text-sm leading-5 text-muted-foreground [overflow-wrap:anywhere]">
                   {atm.address}
                 </p>
@@ -1058,57 +1252,7 @@ export default function JobDetailsPage({
           )}
 
           {!readOnly && (
-            <Card>
-              <CardHeader>
-                <CardTitle>{t("ATM Information")}</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <dl>
-                  <DetailRow
-                    label={t("ATM ID")}
-                    value={formatValue(getATMDisplayId(atmDetails ?? atm))}
-                  />
-                  <DetailRow
-                    label={t("Location")}
-                    value={formatValue(
-                      atmDetails?.locationName || atm?.locationName,
-                    )}
-                  />
-                  <DetailRow
-                    label={t("Address")}
-                    value={formatValue(atmDetails?.address || atm?.address)}
-                  />
-                  <DetailRow
-                    label={t("Bank")}
-                    value={formatValue(
-                      atmDetails?.bankId?.bankName || atm?.bank,
-                    )}
-                  />
-                  <DetailRow
-                    label={t("District")}
-                    value={formatValue(atmDetails?.districtId?.districtName)}
-                  />
-                  <DetailRow
-                    label={t("Region")}
-                    value={formatValue(atmDetails?.regionId?.name)}
-                  />
-                  <DetailRow
-                    label={t("ATM status")}
-                    value={formatValue(atmDetails?.status)}
-                  />
-                  <DetailRow
-                    label={t("Installation type")}
-                    value={formatValue(atmDetails?.installationType)}
-                  />
-                  {isATMDetailsLoading && (
-                    <DetailRow
-                      label={t("Additional ATM information")}
-                      value={t("Loading...")}
-                    />
-                  )}
-                </dl>
-              </CardContent>
-            </Card>
+            renderTargetInformation()
           )}
 
           <EmployeeDisclosure enabled={readOnly} title={t("Assignment")}>
@@ -1611,57 +1755,7 @@ export default function JobDetailsPage({
               </Card>
             )}
 
-            <Card>
-              <CardHeader>
-                <CardTitle>{t("ATM Information")}</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <dl>
-                  <DetailRow
-                    label={t("ATM ID")}
-                    value={formatValue(getATMDisplayId(atmDetails ?? atm))}
-                  />
-                  <DetailRow
-                    label={t("Location")}
-                    value={formatValue(
-                      atmDetails?.locationName || atm?.locationName,
-                    )}
-                  />
-                  <DetailRow
-                    label={t("Address")}
-                    value={formatValue(atmDetails?.address || atm?.address)}
-                  />
-                  <DetailRow
-                    label={t("Bank")}
-                    value={formatValue(
-                      atmDetails?.bankId?.bankName || atm?.bank,
-                    )}
-                  />
-                  <DetailRow
-                    label={t("District")}
-                    value={formatValue(atmDetails?.districtId?.districtName)}
-                  />
-                  <DetailRow
-                    label={t("Region")}
-                    value={formatValue(atmDetails?.regionId?.name)}
-                  />
-                  <DetailRow
-                    label={t("ATM status")}
-                    value={formatValue(atmDetails?.status)}
-                  />
-                  <DetailRow
-                    label={t("Installation type")}
-                    value={formatValue(atmDetails?.installationType)}
-                  />
-                  {isATMDetailsLoading && (
-                    <DetailRow
-                      label={t("Additional ATM information")}
-                      value={t("Loading...")}
-                    />
-                  )}
-                </dl>
-              </CardContent>
-            </Card>
+            {renderTargetInformation()}
 
             <Card>
               <CardHeader>
@@ -2161,6 +2255,81 @@ export default function JobDetailsPage({
                 <LoaderCircle className="animate-spin" />
               )}
               {t("Confirm Cancellation")}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+      <Dialog
+        open={isCompleteWithoutPhotosDialogOpen}
+        onOpenChange={handleCompleteWithoutPhotosDialogChange}
+      >
+        <DialogContent>
+          <div className="space-y-2">
+            <DialogTitle>{t("Complete without photos")}</DialogTitle>
+            <DialogDescription>
+              {t(
+                "As the admin, record who performed the cleaning, their phone number if available, and how you confirmed completion.",
+              )}
+            </DialogDescription>
+          </div>
+          <div className="mt-4 space-y-4">
+            <label
+              htmlFor="job-completed-without-photos"
+              className="flex items-center gap-2 text-sm font-medium"
+            >
+              <input
+                id="job-completed-without-photos"
+                type="checkbox"
+                checked={completedWithoutPhotos}
+                onChange={(event) =>
+                  setCompletedWithoutPhotos(event.target.checked)
+                }
+                disabled={completeWithoutPhotosMutation.isPending}
+                className="size-4 rounded border-input accent-primary"
+              />
+              {t("Completed without photos")}
+            </label>
+            <div>
+              <label
+                htmlFor="job-completion-details"
+                className="mb-2 block text-sm font-medium"
+              >
+                {t("Completion details")}
+              </label>
+              <textarea
+                id="job-completion-details"
+                value={completionNotes}
+                onChange={(event) => setCompletionNotes(event.target.value)}
+                rows={4}
+                maxLength={2000}
+                required
+                disabled={completeWithoutPhotosMutation.isPending}
+                className="w-full rounded-lg border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50"
+              />
+            </div>
+          </div>
+          <div className="mt-6 flex justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => handleCompleteWithoutPhotosDialogChange(false)}
+              disabled={completeWithoutPhotosMutation.isPending}
+            >
+              {t("Cancel")}
+            </Button>
+            <Button
+              type="button"
+              onClick={confirmCompleteWithoutPhotos}
+              disabled={
+                !completedWithoutPhotos ||
+                !completionNotes.trim() ||
+                completeWithoutPhotosMutation.isPending
+              }
+            >
+              {completeWithoutPhotosMutation.isPending && (
+                <LoaderCircle className="animate-spin" />
+              )}
+              {t("Confirm Completion")}
             </Button>
           </div>
         </DialogContent>

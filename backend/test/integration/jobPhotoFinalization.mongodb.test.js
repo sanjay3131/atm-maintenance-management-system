@@ -58,6 +58,7 @@ const createFixture = async ({
   const job = await Job.create({
     jobId: `FINALIZE-${new mongoose.Types.ObjectId()}`,
     title: "Finalization integration fixture",
+    targetType: "ATM",
     atmId: new mongoose.Types.ObjectId(),
     createdBy: new mongoose.Types.ObjectId(),
     assignedEmployeeId: new mongoose.Types.ObjectId(),

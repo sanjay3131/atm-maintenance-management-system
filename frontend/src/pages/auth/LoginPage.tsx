@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import { useAuth } from "@/features/auth/auth-context";
+import { PasswordInput } from "@/components/ui/password-input";
 import WebThreads from "../../../@/components/WebThreads";
 
 export function getRoleHomePath(userType: string): string | null {
@@ -211,12 +212,12 @@ export default function LoginPage() {
               Password
             </label>
 
-            <input
+            <PasswordInput
               id="password"
-              type="password"
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               placeholder="Enter your password"
+              toggleClassName="text-slate-300 hover:text-white"
               required
               minLength={8}
               autoComplete="current-password"

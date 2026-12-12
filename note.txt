@@ -10,3 +10,49 @@ customer portal need reccuring management data only after admin confrim that
 
 in reccuring management active employee will be resposible for reccuring management 
 jobs and also there will be outsourced emp  need who did that, freq of cleaing , daily done green , 3 days once yellow, more than 3 days red and notification for admin/sadmins
+
+
+
+// dec 1
+
+bank -> bank region -> region -> district
+
+
+emp details , dob, emercency contatc num, family contact num, insurance details -> pol last date, sum ammount, pol num, premium ammount, insurance company , from date and to date , .. blood grp , photo . 
+
+
+customer code should be bankname/regionname eg:sbikrr001c. 
+
+
+in emp side at assign atm atm should look like in deep view like in atm module . 
+
+
+
+vechical 
+oil filter/oil 3000km once 
+every 1000 km cluch break chain , chain lubrication week once , chain aggustment 
+air check week once . 
+
+
+
+complaint 
+bank -> branch -> change dec as nature of work .
+atm / branch 
+
+reported by nearby need a text box to add contat number of complaint raising person 
+bill too , follow up contact num , address feilds to add. 
+
+
+
+in job assign we need multiple emp to choose . even thought there from diff atms . 
+
+password view on in all password field . [done]
+superadmin can create admin with email otp . 
+
+hide emp doc id and linked id 
+password reset , once admin press reset password at emp side they can enter new password and use that password .
+
+if attenane date is clicked emp atte a and job details should show . 
+ 
+
+

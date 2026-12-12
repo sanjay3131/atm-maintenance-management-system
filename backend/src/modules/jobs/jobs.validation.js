@@ -57,7 +57,12 @@ export const getGpsCaptureTimestampError = (
 export const createJobSchema = z.object({
   title: z.string().min(3, "Title must be at least 3 characters").max(200),
   description: z.string().optional(),
-  atmId: z.string().regex(/^[0-9a-fA-F]{24}$/, "Invalid ATM ID"),
+  targetType: z.enum(["ATM", "BRANCH"], {
+    required_error: "targetType is required",
+    invalid_type_error: "targetType must be ATM or BRANCH",
+  }),
+  atmId: z.string().regex(/^[0-9a-fA-F]{24}$/, "Invalid ATM ID").optional(),
+  branchId: z.string().regex(/^[0-9a-fA-F]{24}$/, "Invalid Branch ID").optional(),
   complaintId: z
     .string()
     .regex(/^[0-9a-fA-F]{24}$/)
@@ -68,9 +73,48 @@ export const createJobSchema = z.object({
     .optional(),
   ...jobWorkFields,
   priority: z.enum(["low", "medium", "high", "critical"]).optional(),
-}).superRefine((job, context) =>
-  validateAcSubType(job, context, { requireWorkType: true }),
-);
+}).strict().superRefine((job, context) => {
+  validateAcSubType(job, context, { requireWorkType: true });
+  if (job.targetType === "ATM") {
+    if (!job.atmId) {
+      context.addIssue({
+        code: "custom",
+        path: ["atmId"],
+        message: "atmId is required for an ATM Job",
+      });
+    }
+    if (job.branchId) {
+      context.addIssue({
+        code: "custom",
+        path: ["branchId"],
+        message: "ATM Jobs cannot include branchId",
+      });
+    }
+  }
+  if (job.targetType === "BRANCH") {
+    if (!job.branchId) {
+      context.addIssue({
+        code: "custom",
+        path: ["branchId"],
+        message: "branchId is required for a Branch Job",
+      });
+    }
+    if (job.atmId) {
+      context.addIssue({
+        code: "custom",
+        path: ["atmId"],
+        message: "Branch Jobs cannot include atmId",
+      });
+    }
+    if (job.complaintId) {
+      context.addIssue({
+        code: "custom",
+        path: ["complaintId"],
+        message: "Branch Jobs cannot include complaintId",
+      });
+    }
+  }
+});
 
 export const updateJobSchema = z
   .object({
@@ -199,6 +243,11 @@ export const jobFilterSchema = z
     workType: z.string().optional(),
     employeeId: z.string().optional(),
     atmId: z.string().optional(),
+    targetType: z.enum(["ATM", "BRANCH"]).optional(),
+    branchId: z
+      .string()
+      .regex(/^[0-9a-fA-F]{24}$/, "Invalid Branch ID")
+      .optional(),
     customerId: z.string().optional(),
     districtId: z.string().optional(),
     bank: z.string().optional(),

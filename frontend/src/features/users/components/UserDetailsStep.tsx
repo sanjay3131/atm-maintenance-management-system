@@ -1,4 +1,5 @@
 import { useForm } from "react-hook-form";
+import { PasswordInput } from "@/components/ui/password-input";
 import type { Bank } from "@/features/banks/types/bank.types";
 import BankSelectField from "./BankSelectField";
 import type { UserDetailsForm } from "../types/user.types";
@@ -124,10 +125,15 @@ export default function UserDetailsStep({
 
         {/* Password */}
         <div className="md:col-span-2">
-          <label className="mb-1 block text-sm font-medium">Password</label>
+          <label
+            htmlFor="user-password"
+            className="mb-1 block text-sm font-medium"
+          >
+            Password
+          </label>
 
-          <input
-            type="password"
+          <PasswordInput
+            id="user-password"
             {...register("password", {
               required: "Password is required",
               minLength: {

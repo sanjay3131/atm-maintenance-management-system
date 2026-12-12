@@ -30,6 +30,8 @@ import AssignJobDialog from "@/features/jobs/components/AssignJobDialog";
 import { useJobs } from "@/features/jobs/hooks/useJobs";
 import type {
   Job,
+  JobBranch,
+  JobBranchSnapshot,
   JobPriority,
   JobStatus,
   JobWorkType,
@@ -128,6 +130,23 @@ function getRecurringMaintenanceLabel(
 
 function getATM(job: Job) {
   return typeof job.atmId === "object" ? job.atmId : null;
+}
+
+function getBranch(job: Job): JobBranch | null {
+  return typeof job.branchId === "object" && job.branchId !== null
+    ? job.branchId
+    : null;
+}
+
+function getBranchDisplay(job: Job) {
+  const branch = getBranch(job);
+  const snapshot: JobBranchSnapshot | undefined = job.branchSnapshot;
+  return [
+    snapshot?.branchCode || branch?.branchCode,
+    snapshot?.branchName || branch?.branchName,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 function getEmployeeName(job: Job) {
@@ -494,7 +513,7 @@ export default function JobsPage() {
                 <tr>
                   <th className="px-4 py-3 text-left font-medium">Job ID</th>
                   <th className="px-4 py-3 text-left font-medium">Title</th>
-                  <th className="px-4 py-3 text-left font-medium">ATM</th>
+                  <th className="px-4 py-3 text-left font-medium">Target</th>
                   <th className="px-4 py-3 text-left font-medium">
                     Assigned employee
                   </th>
@@ -520,6 +539,10 @@ export default function JobsPage() {
                 ) : (
                   jobs.map((job) => {
                     const atm = getATM(job);
+                    const isBranchJob =
+                      job.targetType === "BRANCH" ||
+                      Boolean(job.branchId || job.branchSnapshot);
+                    const branch = getBranch(job);
 
                     return (
                       <tr key={job._id} className="border-b last:border-0">
@@ -553,11 +576,29 @@ export default function JobsPage() {
                           )}
                         </td>
                         <td className="min-w-36 px-4 py-3">
-                          <div>{getATMDisplayId(atm) || "ATM unavailable"}</div>
-                          {atm?.locationName && (
-                            <div className="text-xs text-muted-foreground">
-                              {atm.locationName}
-                            </div>
+                          {isBranchJob ? (
+                            <>
+                              <div>
+                                {getBranchDisplay(job) ||
+                                  "Branch details unavailable"}
+                              </div>
+                              {(job.branchSnapshot?.city || branch?.city) && (
+                                <div className="text-xs text-muted-foreground">
+                                  {job.branchSnapshot?.city || branch?.city}
+                                </div>
+                              )}
+                            </>
+                          ) : (
+                            <>
+                              <div>
+                                {getATMDisplayId(atm) || "ATM unavailable"}
+                              </div>
+                              {atm?.locationName && (
+                                <div className="text-xs text-muted-foreground">
+                                  {atm.locationName}
+                                </div>
+                              )}
+                            </>
                           )}
                         </td>
                         <td className="min-w-40 px-4 py-3">

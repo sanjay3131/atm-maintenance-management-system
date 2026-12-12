@@ -178,6 +178,7 @@ integrationTest(
         await Job.create({
           jobId: `PHOTO-FOUNDATION-${runId}`,
           title: "Photo foundation integration fixture",
+          targetType: "ATM",
           atmId: new mongoose.Types.ObjectId(),
           createdBy: new mongoose.Types.ObjectId(),
           status: "IN_PROGRESS",
