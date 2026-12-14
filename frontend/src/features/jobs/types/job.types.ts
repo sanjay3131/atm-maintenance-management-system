@@ -347,7 +347,7 @@ export type CreateJobData =
       targetType: "BRANCH";
       branchId: string;
       atmId?: never;
-      complaintId?: never;
+      complaintId?: string;
       customerId?: never;
     });
 

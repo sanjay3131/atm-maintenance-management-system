@@ -24,6 +24,32 @@ export interface ComplaintATM {
   installationType?: "ONSITE" | "OFFSITE";
 }
 
+export interface ComplaintBranch {
+  _id: string;
+  branchCode?: string;
+  branchName?: string;
+  address?: string;
+  city?: string;
+  bankId?: string | { _id: string; bankName?: string };
+  regionId?: string | null;
+  districtId?: string | null;
+}
+
+export interface ComplaintBranchSnapshot {
+  branchId: string;
+  branchCode: string;
+  branchName: string;
+  address: string;
+  city: string;
+  bankId: string;
+  bankName: string;
+  regionId?: string;
+  regionName?: string;
+  districtId?: string;
+  districtName?: string;
+  capturedAt: string;
+}
+
 export interface ComplaintCustomer {
   _id: string;
   customerName?: string;
@@ -57,11 +83,19 @@ export interface ComplaintUser {
 export interface Complaint {
   _id: string;
   complaintNumber?: string | null;
+  targetType?: "ATM" | "BRANCH";
   atmId?: ComplaintATM | string | null;
+  branchId?: ComplaintBranch | string | null;
+  branchSnapshot?: ComplaintBranchSnapshot;
   customerId?: ComplaintCustomer | string | null;
   reportedBy?: string | null;
+  complaintRaisingPersonPhone?: string | null;
+  whoToBill?: string | null;
+  followUpContactNumber?: string | null;
+  address?: string | null;
   reportedVia?: "phone" | "email" | "whatsapp" | "in_person" | "other" | null;
   title?: string | null;
+  natureOfWork?: string | null;
   description?: string | null;
   priority?: ComplaintPriority | null;
   status?: ComplaintStatus | null;
@@ -106,9 +140,11 @@ export interface ComplaintListResponse {
 }
 
 export interface ComplaintListParams {
+  targetType?: "ATM" | "BRANCH" | "ALL";
   status?: ComplaintStatus;
   priority?: ComplaintPriority;
   atmId?: string;
+  branchId?: string;
   customerId?: string;
   fromDate?: string;
   toDate?: string;
@@ -119,12 +155,28 @@ export interface ComplaintListParams {
   limit: number;
 }
 
-export interface CreateComplaintData {
+interface CreateComplaintDataFields {
   title: string;
-  description: string;
-  atmId: string;
-  customerId?: string;
+  natureOfWork: string;
+  complaintRaisingPersonPhone?: string;
+  whoToBill?: string;
+  followUpContactNumber?: string;
+  address?: string;
   reportedBy: string;
   reportedVia: NonNullable<Complaint["reportedVia"]>;
   priority: ComplaintPriority;
 }
+
+export type CreateComplaintData =
+  | (CreateComplaintDataFields & {
+      targetType: "ATM";
+      atmId: string;
+      branchId?: never;
+      customerId?: string;
+    })
+  | (CreateComplaintDataFields & {
+      targetType: "BRANCH";
+      branchId: string;
+      atmId?: never;
+      customerId?: never;
+    });

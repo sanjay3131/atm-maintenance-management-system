@@ -25,6 +25,10 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { getATMDisplayId } from "@/features/atms/atmDisplay.utils";
+import {
+  getComplaintCreateJobContextFromRouteState,
+  type ComplaintCreateJobContext,
+} from "@/features/complaints/utils/complaintJob.utils";
 import CreateJobForm from "@/features/jobs/components/CreateJobForm";
 import AssignJobDialog from "@/features/jobs/components/AssignJobDialog";
 import { useJobs } from "@/features/jobs/hooks/useJobs";
@@ -44,33 +48,6 @@ import {
 
 const ALL = "ALL";
 const PAGE_SIZE = 10;
-
-interface CreateJobContext {
-  atmId: string;
-  complaintId: string;
-  title?: string;
-  description?: string;
-}
-
-function getCreateJobContext(state: unknown): CreateJobContext | null {
-  if (typeof state !== "object" || state === null) return null;
-
-  const context = (state as Record<string, unknown>).createJobContext;
-  if (typeof context !== "object" || context === null) return null;
-
-  const { atmId, complaintId, title, description } = context as Record<
-    string,
-    unknown
-  >;
-  return typeof atmId === "string" && typeof complaintId === "string"
-    ? {
-        atmId,
-        complaintId,
-        ...(typeof title === "string" ? { title } : {}),
-        ...(typeof description === "string" ? { description } : {}),
-      }
-    : null;
-}
 
 const jobStatuses: JobStatus[] = [
   "PENDING",
@@ -206,9 +183,11 @@ function JobsTableSkeleton() {
 export default function JobsPage() {
   const location = useLocation();
   const navigate = useNavigate();
-  const navigationContext = getCreateJobContext(location.state);
+  const navigationContext = getComplaintCreateJobContextFromRouteState(
+    location.state,
+  );
   const [createJobContext, setCreateJobContext] =
-    useState<CreateJobContext | null>(navigationContext);
+    useState<ComplaintCreateJobContext | null>(navigationContext);
   const consumedNavigationContext = useRef(false);
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -363,11 +342,13 @@ export default function JobsPage() {
         <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
           <DialogTitle>Create Job</DialogTitle>
           <DialogDescription className="mt-1">
-            Add a job for an ATM location.
+            Add a job for an ATM or Branch location.
           </DialogDescription>
           {isCreateDialogOpen && (
             <CreateJobForm
+              initialTargetType={createJobContext?.targetType}
               initialAtmId={createJobContext?.atmId}
+              initialBranchId={createJobContext?.branchId}
               initialComplaintId={createJobContext?.complaintId}
               initialTitle={createJobContext?.title}
               initialDescription={createJobContext?.description}

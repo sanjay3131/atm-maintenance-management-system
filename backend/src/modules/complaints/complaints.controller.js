@@ -3,10 +3,12 @@ import ApiResponse from "../../utils/ApiResponse.js";
 import ApiError from "../../utils/ApiError.js";
 import Complaint from "./complaints.model.js";
 import ATM from "../atms/atm.model.js";
+import Branch from "../branches/branch.model.js";
 import Customer from "../customers/customer.model.js";
 import User from "../users/user.model.js";
 import Job from "../jobs/jobs.model.js";
 import {
+  assertComplaintJobTargetMatches,
   linkComplaintAndJob,
   softDeleteComplaintAndUnlinkJob,
   unlinkComplaintAndJob,
@@ -33,11 +35,142 @@ const generateComplaintId = async () => {
 const isValidObjectId = (value) =>
   typeof value === "string" && /^[0-9a-fA-F]{24}$/.test(value);
 
+const sameReference = (left, right) =>
+  String(left?._id ?? left ?? "") === String(right?._id ?? right ?? "");
+
+const captureBranchComplaintSnapshot = async (branchId) => {
+  const branch = await Branch.findById(branchId)
+    .populate("bankId", "bankName bankCode isActive")
+    .populate("regionId", "name isActive geographyStatus bankId")
+    .populate(
+      "districtId",
+      "districtName isActive geographyStatus bankId regionId",
+    );
+
+  if (!branch || branch.isDeleted) {
+    throw new ApiError(404, "Branch not found");
+  }
+  if (!branch.isActive) {
+    throw new ApiError(400, "Branch is inactive");
+  }
+  if (
+    !branch.branchCode ||
+    !branch.branchName ||
+    !branch.address ||
+    !branch.city
+  ) {
+    throw new ApiError(400, "Branch required details are incomplete");
+  }
+
+  const locationConfigured = Boolean(branch.locationConfigured);
+  const location = branch.location;
+  const coordinates = location?.coordinates;
+  const hasLocationData =
+    location?.type !== undefined ||
+    (Array.isArray(coordinates) && coordinates.length > 0);
+  if (
+    (locationConfigured || hasLocationData) &&
+    (location?.type !== "Point" ||
+      !Array.isArray(coordinates) ||
+      coordinates.length !== 2 ||
+      !Number.isFinite(coordinates[0]) ||
+      !Number.isFinite(coordinates[1]) ||
+      coordinates[0] < -180 ||
+      coordinates[0] > 180 ||
+      coordinates[1] < -90 ||
+      coordinates[1] > 90)
+  ) {
+    throw new ApiError(400, "Branch GPS coordinates are invalid");
+  }
+
+  const bank = branch.bankId;
+  const bankId = bank?._id ?? bank;
+  if (!bankId || !bank?.bankName) {
+    throw new ApiError(400, "Branch Bank details are incomplete");
+  }
+  if (bank.isActive === false) {
+    throw new ApiError(400, "Branch Bank is inactive");
+  }
+
+  let regionId;
+  let regionName;
+  let districtId;
+  let districtName;
+  if (branch.geographyStatus === "MAPPED") {
+    const region = branch.regionId;
+    const district = branch.districtId;
+    regionId = region?._id ?? region;
+    districtId = district?._id ?? district;
+    if (!regionId || !districtId || !region?.name || !district?.districtName) {
+      throw new ApiError(400, "Branch geography details are incomplete");
+    }
+    if (region.isActive === false || district.isActive === false) {
+      throw new ApiError(400, "Branch geography is inactive");
+    }
+    if (
+      region.geographyStatus !== "MAPPED" ||
+      district.geographyStatus !== "MAPPED"
+    ) {
+      throw new ApiError(400, "Branch geography is not mapped");
+    }
+    if (!sameReference(region.bankId ?? bankId, bankId)) {
+      throw new ApiError(400, "Branch Region does not belong to the Branch Bank");
+    }
+    if (!sameReference(district.bankId ?? bankId, bankId)) {
+      throw new ApiError(400, "Branch District does not belong to the Branch Bank");
+    }
+    if (!sameReference(district.regionId ?? regionId, regionId)) {
+      throw new ApiError(400, "Branch District does not belong to the Branch Region");
+    }
+    regionName = region.name;
+    districtName = district.districtName;
+  } else if (branch.regionId || branch.districtId) {
+    throw new ApiError(
+      400,
+      "Branch Region and District must both be absent or both be mapped",
+    );
+  }
+
+  return {
+    branchId: branch._id,
+    branchCode: branch.branchCode,
+    branchName: branch.branchName,
+    address: branch.address,
+    city: branch.city,
+    bankId,
+    bankName: bank.bankName,
+    ...(regionId ? { regionId, regionName } : {}),
+    ...(districtId ? { districtId, districtName } : {}),
+    locationConfigured,
+    ...(locationConfigured
+      ? {
+          location: {
+            type: "Point",
+            coordinates: [...coordinates],
+          },
+        }
+      : {}),
+    ...(locationConfigured && branch.locationCapturedAt
+      ? { locationCapturedAt: branch.locationCapturedAt }
+      : {}),
+    ...(locationConfigured &&
+    branch.locationAccuracy !== null &&
+    branch.locationAccuracy !== undefined
+      ? { locationAccuracy: branch.locationAccuracy }
+      : {}),
+    capturedAt: new Date(),
+  };
+};
+
 const populateComplaint = (query, includeJobLinkHistory = false) => {
   let populatedQuery = query
     .populate(
       "atmId",
       "atmId clientAtmId locationName bank address districtId regionId location installationType",
+    )
+    .populate(
+      "branchId",
+      "branchCode branchName address city bankId regionId districtId geographyStatus",
     )
     .populate("customerId", "customerName")
     .populate("jobId", "jobId status title assignedEmployeeId")
@@ -79,11 +212,11 @@ const assertStatusMatchesLinkedJob = async (complaint, status) => {
   if (
     !job ||
     job.isDeleted ||
-    job.complaintId?.toString() !== complaint._id.toString() ||
-    job.atmId.toString() !== complaint.atmId.toString()
+    job.complaintId?.toString() !== complaint._id.toString()
   ) {
     throw new ApiError(400, "Complaint must have a valid active linked Job");
   }
+  assertComplaintJobTargetMatches(complaint, job);
 
   if (status === "IN_PROGRESS" && job.status !== "IN_PROGRESS") {
     throw new ApiError(
@@ -118,17 +251,34 @@ export const createComplaint = asyncHandler(async (req, res) => {
 
   const {
     title,
+    natureOfWork,
     description,
+    targetType: requestedTargetType,
     atmId,
+    branchId,
     customerId,
     reportedBy,
+    complaintRaisingPersonPhone,
+    whoToBill,
+    followUpContactNumber,
+    address,
     reportedVia = "phone",
     priority = "MEDIUM",
   } = req.body;
 
-  const atm = await ATM.findById(atmId);
-  if (!atm || atm.isDeleted) {
-    throw new ApiError(404, "ATM not found or has been removed");
+  const targetType = requestedTargetType ?? (atmId ? "ATM" : undefined);
+  const normalizedNatureOfWork = natureOfWork ?? description;
+  let branchSnapshot;
+
+  if (targetType === "ATM") {
+    const atm = await ATM.findById(atmId);
+    if (!atm || atm.isDeleted) {
+      throw new ApiError(404, "ATM not found or has been removed");
+    }
+  } else if (targetType === "BRANCH") {
+    branchSnapshot = await captureBranchComplaintSnapshot(branchId);
+  } else {
+    throw new ApiError(400, "Select an ATM or Branch target");
   }
 
   if (customerId != null) {
@@ -147,10 +297,16 @@ export const createComplaint = asyncHandler(async (req, res) => {
   const complaint = await Complaint.create({
     complaintNumber,
     title,
-    description,
-    atmId,
+    description: normalizedNatureOfWork,
+    targetType,
+    ...(targetType === "ATM" ? { atmId } : {}),
+    ...(targetType === "BRANCH" ? { branchId, branchSnapshot } : {}),
     customerId: customerId || null,
     reportedBy: reportedBy?.trim() || "Unknown",
+    complaintRaisingPersonPhone,
+    whoToBill,
+    followUpContactNumber,
+    address,
     reportedVia,
     priority,
     status: "OPEN",
@@ -184,7 +340,9 @@ export const getAllComplaints = asyncHandler(async (req, res) => {
   const {
     status,
     priority,
+    targetType,
     atmId,
+    branchId,
     customerId,
     fromDate,
     toDate,
@@ -199,7 +357,42 @@ export const getAllComplaints = asyncHandler(async (req, res) => {
 
   if (status) query.status = status;
   if (priority) query.priority = priority;
+  if (
+    targetType !== undefined &&
+    (typeof targetType !== "string" ||
+      !["ATM", "BRANCH", "ALL"].includes(targetType))
+  ) {
+    throw new ApiError(400, "Invalid targetType");
+  }
+  if (atmId && !isValidObjectId(atmId)) {
+    throw new ApiError(400, "Invalid ATM ID");
+  }
+  if (branchId && !isValidObjectId(branchId)) {
+    throw new ApiError(400, "Invalid Branch ID");
+  }
+  if (atmId && branchId) {
+    throw new ApiError(400, "Filter by either an ATM or a Branch, not both");
+  }
+  if (targetType === "ATM" && branchId) {
+    throw new ApiError(400, "ATM filters cannot include a Branch ID");
+  }
+  if (targetType === "BRANCH" && atmId) {
+    throw new ApiError(400, "Branch filters cannot include an ATM ID");
+  }
+
   if (atmId) query.atmId = atmId;
+  if (branchId) query.branchId = branchId;
+  if (targetType === "BRANCH") query.targetType = "BRANCH";
+
+  const andConditions = [];
+  if (targetType === "ATM") {
+    andConditions.push({
+      $or: [
+        { targetType: "ATM" },
+        { targetType: { $exists: false }, atmId: { $exists: true } },
+      ],
+    });
+  }
   if (customerId) {
     if (!isValidObjectId(customerId)) {
       throw new ApiError(400, "Invalid customer ID");
@@ -219,8 +412,8 @@ export const getAllComplaints = asyncHandler(async (req, res) => {
   }
 
   if (search?.trim()) {
-    const searchRegex = { $regex: search.trim(), $options: "i" };
     const escapedSearch = escapeRegex(search.trim());
+    const searchRegex = { $regex: escapedSearch, $options: "i" };
     const matchingATMIds = await ATM.distinct("_id", {
       isDeleted: false,
       $or: [
@@ -228,13 +421,18 @@ export const getAllComplaints = asyncHandler(async (req, res) => {
         { atmId: { $regex: escapedSearch, $options: "i" } },
       ],
     });
-    query.$or = [
-      { complaintNumber: searchRegex },
-      { title: searchRegex },
-      { reportedBy: searchRegex },
-      { atmId: { $in: matchingATMIds } },
-    ];
+    andConditions.push({
+      $or: [
+        { complaintNumber: searchRegex },
+        { title: searchRegex },
+        { reportedBy: searchRegex },
+        { atmId: { $in: matchingATMIds } },
+        { "branchSnapshot.branchCode": searchRegex },
+        { "branchSnapshot.branchName": searchRegex },
+      ],
+    });
   }
+  if (andConditions.length > 0) query.$and = andConditions;
 
   const pageNum = Math.max(1, parseInt(page));
   const limitNum = Math.min(100, Math.max(1, parseInt(limit)));
@@ -330,9 +528,14 @@ export const updateComplaint = asyncHandler(async (req, res) => {
   const { id } = req.params;
   const {
     title,
+    natureOfWork,
     description,
     status,
     reportedBy,
+    complaintRaisingPersonPhone,
+    whoToBill,
+    followUpContactNumber,
+    address,
     reportedVia,
     priority,
     resolutionNotes,
@@ -352,8 +555,18 @@ export const updateComplaint = asyncHandler(async (req, res) => {
   }
 
   if (title !== undefined) complaint.title = title;
-  if (description !== undefined) complaint.description = description;
+  if (natureOfWork !== undefined || description !== undefined) {
+    complaint.description = natureOfWork ?? description;
+  }
   if (reportedBy !== undefined) complaint.reportedBy = reportedBy;
+  if (complaintRaisingPersonPhone !== undefined) {
+    complaint.complaintRaisingPersonPhone = complaintRaisingPersonPhone;
+  }
+  if (whoToBill !== undefined) complaint.whoToBill = whoToBill;
+  if (followUpContactNumber !== undefined) {
+    complaint.followUpContactNumber = followUpContactNumber;
+  }
+  if (address !== undefined) complaint.address = address;
   if (reportedVia !== undefined) complaint.reportedVia = reportedVia;
   if (priority !== undefined) complaint.priority = priority;
 

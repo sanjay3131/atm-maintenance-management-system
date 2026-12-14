@@ -106,13 +106,6 @@ export const createJobSchema = z.object({
         message: "Branch Jobs cannot include atmId",
       });
     }
-    if (job.complaintId) {
-      context.addIssue({
-        code: "custom",
-        path: ["complaintId"],
-        message: "Branch Jobs cannot include complaintId",
-      });
-    }
   }
 });
 

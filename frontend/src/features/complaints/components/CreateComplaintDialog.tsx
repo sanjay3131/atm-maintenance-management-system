@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { isAxiosError } from "axios";
 import { useForm } from "react-hook-form";
@@ -17,9 +17,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { useBranches } from "@/features/branches/hooks/useBranches";
 import { useATMs } from "@/features/atms/hooks/useATMs";
 import { getATMDisplayId } from "@/features/atms/atmDisplay.utils";
 import type { ATM } from "@/features/atms/types/atm.types";
+import type { Branch } from "@/features/branches/types/branch.types";
 import { useCustomers } from "@/features/customers/hooks/useCustomers";
 import type { Customer } from "@/features/customers/services/customer.service";
 import { useCreateComplaint } from "../hooks/useCreateComplaint";
@@ -29,6 +31,7 @@ import {
 } from "../types/create-complaint.schema";
 import type {
   ComplaintPriority,
+  Complaint,
   CreateComplaintData,
 } from "../types/complaint.types";
 
@@ -46,16 +49,25 @@ const REPORTED_VIA = [
   "other",
 ] as const;
 const NO_CUSTOMER = "NO_CUSTOMER";
+const BRANCH_PAGE_SIZE = 10;
 
 const EMPTY_VALUES: CreateComplaintFormValues = {
   title: "",
-  description: "",
+  natureOfWork: "",
+  targetType: "ATM",
   atmId: "",
+  branchId: "",
   customerId: "",
+  complaintRaisingPersonPhone: "",
+  whoToBill: "",
+  followUpContactNumber: "",
+  address: "",
   reportedBy: "",
   reportedVia: "phone",
   priority: "MEDIUM",
 };
+
+type PostCreationChoice = "now" | "later";
 
 function getErrorMessage(error: unknown) {
   if (isAxiosError<{ message?: string }>(error)) {
@@ -78,6 +90,10 @@ function getCustomerLabel(customer: Customer) {
   return name || email || "Customer details unavailable";
 }
 
+function getBranchLabel(branch: Branch) {
+  return `${branch.branchCode} · ${branch.branchName}`;
+}
+
 function formatLabel(value: string) {
   return value
     .split("_")
@@ -88,11 +104,14 @@ function formatLabel(value: string) {
 export default function CreateComplaintDialog({
   open,
   onOpenChange,
-  onCreated,
+  onPostCreationChoice,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onCreated: () => void;
+  onPostCreationChoice: (
+    complaint: Complaint,
+    choice: PostCreationChoice,
+  ) => void;
 }) {
   const {
     data: atms = [],
@@ -104,8 +123,18 @@ export default function CreateComplaintDialog({
     isLoading: isLoadingCustomers,
     isError: isCustomersError,
   } = useCustomers();
+  const [branchSearch, setBranchSearch] = useState("");
+  const [debouncedBranchSearch, setDebouncedBranchSearch] = useState("");
+  const [branchPage, setBranchPage] = useState(1);
+  const [selectedBranchRecord, setSelectedBranchRecord] =
+    useState<Branch | null>(null);
   const createMutation = useCreateComplaint();
   const [submitError, setSubmitError] = useState("");
+  const [createdComplaint, setCreatedComplaint] = useState<Complaint | null>(
+    null,
+  );
+  const submissionInProgress = useRef(false);
+  const choiceHandled = useRef(false);
   const {
     register,
     handleSubmit,
@@ -117,9 +146,32 @@ export default function CreateComplaintDialog({
     resolver: zodResolver(createComplaintSchema),
     defaultValues: EMPTY_VALUES,
   });
+  const targetType = watch("targetType");
+  const isBranchTarget = targetType === "BRANCH";
+  const branchesQuery = useBranches(
+    {
+      search: debouncedBranchSearch || undefined,
+      isActive: true,
+      page: branchPage,
+      limit: BRANCH_PAGE_SIZE,
+    },
+    { enabled: isBranchTarget },
+  );
+  const branches = branchesQuery.data?.branches ?? [];
+  const branchPagination = branchesQuery.data?.pagination;
+  const branchOptions =
+    selectedBranchRecord &&
+    !branches.some((branch) => branch._id === selectedBranchRecord._id)
+      ? [selectedBranchRecord, ...branches]
+      : branches;
   const selectedATMId = watch("atmId");
+  const selectedBranchId = watch("branchId");
   const selectedCustomerId = watch("customerId");
   const selectedATM = atms.find((atm) => atm._id === selectedATMId);
+  const selectedBranch = branchOptions.find(
+    (branch) => branch._id === selectedBranchId,
+  );
+  const branchPageCount = Math.max(branchPagination?.totalPages ?? 1, 1);
   const associatedCustomerId = getCustomerId(selectedATM);
   const associatedCustomer = customers.find(
     (customer) => customer._id === associatedCustomerId,
@@ -139,6 +191,13 @@ export default function CreateComplaintDialog({
     if (open) {
       reset(EMPTY_VALUES);
       setSubmitError("");
+      setCreatedComplaint(null);
+      setBranchSearch("");
+      setDebouncedBranchSearch("");
+      setBranchPage(1);
+      setSelectedBranchRecord(null);
+      submissionInProgress.current = false;
+      choiceHandled.current = false;
     }
   }, [open, reset]);
 
@@ -164,6 +223,14 @@ export default function CreateComplaintDialog({
     setValue,
   ]);
 
+  useEffect(() => {
+    const timeout = window.setTimeout(
+      () => setDebouncedBranchSearch(branchSearch.trim()),
+      300,
+    );
+    return () => window.clearTimeout(timeout);
+  }, [branchSearch]);
+
   const handleATMChange = (value: string | null) => {
     const atmId = value ?? "";
     const atm = atms.find((option) => option._id === atmId);
@@ -183,64 +250,121 @@ export default function CreateComplaintDialog({
     });
   };
 
+  const handleTargetTypeChange = (value: string | null) => {
+    if (value !== "ATM" && value !== "BRANCH") return;
+    setValue("targetType", value, {
+      shouldDirty: true,
+      shouldTouch: true,
+      shouldValidate: true,
+    });
+    setValue("atmId", "", { shouldDirty: true, shouldValidate: true });
+    setValue("branchId", "", { shouldDirty: true, shouldValidate: true });
+    setValue("customerId", "", { shouldDirty: true, shouldValidate: true });
+    setSelectedBranchRecord(null);
+  };
+
   const onSubmit = async (values: CreateComplaintFormValues) => {
-    const atm = atms.find((option) => option._id === values.atmId);
-    if (!atm) {
-      setSubmitError(
-        "The selected ATM is unavailable. Choose an available ATM.",
-      );
-      return;
-    }
+    if (submissionInProgress.current || createdComplaint) return;
 
-    const customer = values.customerId
-      ? customerOptions.find((option) => option._id === values.customerId)
-      : undefined;
-    if (values.customerId && !customer) {
-      setSubmitError(
-        "The selected Customer is unavailable for this ATM. Choose a valid Customer or clear the selection.",
-      );
-      return;
-    }
-
-    const linkedCustomerId = getCustomerId(atm);
-    if (linkedCustomerId && customer && customer._id !== linkedCustomerId) {
-      setSubmitError(
-        "The Customer must match the selected ATM.",
-      );
-      return;
-    }
-
-    const payload: CreateComplaintData = {
+    const optionalFields = {
+      ...(values.complaintRaisingPersonPhone
+        ? { complaintRaisingPersonPhone: values.complaintRaisingPersonPhone }
+        : {}),
+      ...(values.whoToBill ? { whoToBill: values.whoToBill } : {}),
+      ...(values.followUpContactNumber
+        ? { followUpContactNumber: values.followUpContactNumber }
+        : {}),
+      ...(values.address ? { address: values.address } : {}),
+    };
+    const sharedPayload = {
       title: values.title,
-      description: values.description,
-      atmId: atm._id,
-      ...(customer ? { customerId: customer._id } : {}),
+      natureOfWork: values.natureOfWork,
+      ...optionalFields,
       reportedBy: values.reportedBy,
       reportedVia: values.reportedVia,
       priority: values.priority,
     };
 
+    let payload: CreateComplaintData;
+    if (values.targetType === "ATM") {
+      const atm = atms.find((option) => option._id === values.atmId);
+      if (!atm) {
+        setSubmitError(
+          "The selected ATM is unavailable. Choose an available ATM.",
+        );
+        return;
+      }
+
+      const customer = values.customerId
+        ? customerOptions.find((option) => option._id === values.customerId)
+        : undefined;
+      if (values.customerId && !customer) {
+        setSubmitError(
+          "The selected Customer is unavailable for this ATM. Choose a valid Customer or clear the selection.",
+        );
+        return;
+      }
+
+      const linkedCustomerId = getCustomerId(atm);
+      if (linkedCustomerId && customer && customer._id !== linkedCustomerId) {
+        setSubmitError("The Customer must match the selected ATM.");
+        return;
+      }
+
+      payload = {
+        ...sharedPayload,
+        targetType: "ATM",
+        atmId: atm._id,
+        ...(customer ? { customerId: customer._id } : {}),
+      };
+    } else {
+      const branch = branchOptions.find(
+        (option) => option._id === values.branchId,
+      );
+      if (!branch || !branch.isActive || branch.isDeleted) {
+        setSubmitError(
+          "The selected Branch is unavailable. Choose an active Branch.",
+        );
+        return;
+      }
+      payload = {
+        ...sharedPayload,
+        targetType: "BRANCH",
+        branchId: branch._id,
+      };
+    }
+
     setSubmitError("");
+    submissionInProgress.current = true;
     try {
       const complaint = await createMutation.mutateAsync(payload);
       toast.success(
         `Complaint ${complaint.complaintNumber || "created"} successfully.`,
       );
-      reset(EMPTY_VALUES);
-      setSubmitError("");
-      onOpenChange(false);
-      onCreated();
+      setCreatedComplaint(complaint);
     } catch (error) {
+      submissionInProgress.current = false;
       const message = getErrorMessage(error);
       setSubmitError(message);
       toast.error(message);
     }
   };
 
+  const handlePostCreationChoice = (choice: PostCreationChoice) => {
+    if (!createdComplaint || choiceHandled.current) return;
+    choiceHandled.current = true;
+    onOpenChange(false);
+    onPostCreationChoice(createdComplaint, choice);
+  };
+
   const isPending = createMutation.isPending;
   const atmItems = atms.map((atm) => ({
     value: atm._id,
     label: [getATMDisplayId(atm), atm.locationName].filter(Boolean).join(" · "),
+  }));
+  const branchItems = branchOptions.map((branch) => ({
+    value: branch._id,
+    label: getBranchLabel(branch),
   }));
   const customerItems = [
     { value: NO_CUSTOMER, label: "No customer" },
@@ -258,11 +382,11 @@ export default function CreateComplaintDialog({
       }}
     >
       <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
-        <div className="space-y-2">
+        <div className="space-y-2" hidden={Boolean(createdComplaint)}>
           <DialogTitle>Create Complaint</DialogTitle>
           <DialogDescription>
-            Record an ATM complaint. Job creation and linking are handled
-            separately.
+            Record a complaint for an ATM or Branch. Job creation and linking
+            are handled separately.
           </DialogDescription>
         </div>
 
@@ -270,6 +394,7 @@ export default function CreateComplaintDialog({
           onSubmit={handleSubmit(onSubmit)}
           className="mt-5 space-y-4"
           noValidate
+          hidden={Boolean(createdComplaint)}
         >
           <div>
             <label
@@ -295,145 +420,368 @@ export default function CreateComplaintDialog({
 
           <div>
             <label
-              htmlFor="complaint-create-description"
+              htmlFor="complaint-create-nature-of-work"
               className="mb-2 block text-sm font-medium"
             >
-              Description
+              Nature of Work
             </label>
             <textarea
-              id="complaint-create-description"
-              {...register("description")}
+              id="complaint-create-nature-of-work"
+              {...register("natureOfWork")}
               maxLength={2000}
               rows={4}
-              aria-invalid={Boolean(errors.description)}
+              aria-invalid={Boolean(errors.natureOfWork)}
               disabled={isPending}
               className="w-full rounded-lg border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
             />
-            {errors.description && (
+            {errors.natureOfWork && (
               <p className="mt-1 text-sm text-destructive">
-                {errors.description.message}
+                {errors.natureOfWork.message}
               </p>
             )}
           </div>
 
           <div>
-            <label className="mb-2 block text-sm font-medium">ATM</label>
+            <label className="mb-2 block text-sm font-medium">
+              Complaint target
+            </label>
             <Select
-              value={selectedATMId || null}
-              items={atmItems}
-              onValueChange={handleATMChange}
-              disabled={isPending || isLoadingATMs || isATMsError}
+              value={targetType}
+              items={[
+                { value: "ATM", label: "ATM" },
+                { value: "BRANCH", label: "Branch" },
+              ]}
+              onValueChange={handleTargetTypeChange}
+              disabled={isPending}
             >
               <SelectTrigger className="w-full">
-                <SelectValue
-                  placeholder={
-                    isLoadingATMs
-                      ? "Loading ATMs..."
-                      : isATMsError
-                        ? "ATM list unavailable"
-                        : "Select an ATM"
-                  }
-                >
-                  {selectedATM
-                    ? [getATMDisplayId(selectedATM), selectedATM.locationName]
-                        .filter(Boolean)
-                        .join(" · ")
-                    : undefined}
-                </SelectValue>
+                <SelectValue placeholder="Select a target" />
               </SelectTrigger>
               <SelectContent>
-                {atms.map((atm) => (
-                  <SelectItem key={atm._id} value={atm._id}>
-                    <span className="font-medium">{getATMDisplayId(atm)}</span>
-                    {atm.locationName && (
-                      <span className="text-muted-foreground">
-                        {atm.locationName}
-                      </span>
-                    )}
-                  </SelectItem>
-                ))}
+                <SelectItem value="ATM">ATM</SelectItem>
+                <SelectItem value="BRANCH">Branch</SelectItem>
               </SelectContent>
             </Select>
-            {errors.atmId && (
-              <p className="mt-1 text-sm text-destructive">
-                {errors.atmId.message}
-              </p>
-            )}
-            {isATMsError && (
-              <p className="mt-1 text-sm text-destructive">
-                ATM options could not be loaded. Try again later.
-              </p>
-            )}
           </div>
 
-          <div>
-            <label className="mb-2 block text-sm font-medium">Customer</label>
-            <Select
-              value={selectedCustomerId || null}
-              items={customerItems}
-              onValueChange={(value) =>
-                setValue(
-                  "customerId",
-                  value === NO_CUSTOMER ? "" : (value ?? ""),
-                  {
-                    shouldDirty: true,
-                    shouldTouch: true,
-                    shouldValidate: true,
-                  },
-                )
-              }
-              disabled={
-                isPending ||
-                !selectedATMId ||
-                isLoadingCustomers ||
-                isCustomersError ||
-                Boolean(associatedCustomerId)
-              }
-            >
-              <SelectTrigger className="w-full">
-                <SelectValue
-                  placeholder={
-                    !selectedATMId
-                      ? "Select an ATM first"
-                      : isLoadingCustomers
-                        ? "Loading customers..."
-                        : isCustomersError
-                          ? "Customer list unavailable"
-                          : "No customer"
+          {targetType === "ATM" ? (
+            <>
+              <div>
+                <label className="mb-2 block text-sm font-medium">ATM</label>
+                <Select
+                  value={selectedATMId || null}
+                  items={atmItems}
+                  onValueChange={handleATMChange}
+                  disabled={isPending || isLoadingATMs || isATMsError}
+                >
+                  <SelectTrigger className="w-full">
+                    <SelectValue
+                      placeholder={
+                        isLoadingATMs
+                          ? "Loading ATMs..."
+                          : isATMsError
+                            ? "ATM list unavailable"
+                            : "Select an ATM"
+                      }
+                    >
+                      {selectedATM
+                        ? [
+                            getATMDisplayId(selectedATM),
+                            selectedATM.locationName,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")
+                        : undefined}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {atms.map((atm) => (
+                      <SelectItem key={atm._id} value={atm._id}>
+                        <span className="font-medium">
+                          {getATMDisplayId(atm)}
+                        </span>
+                        {atm.locationName && (
+                          <span className="text-muted-foreground">
+                            {atm.locationName}
+                          </span>
+                        )}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {errors.atmId && (
+                  <p className="mt-1 text-sm text-destructive">
+                    {errors.atmId.message}
+                  </p>
+                )}
+                {isATMsError && (
+                  <p className="mt-1 text-sm text-destructive">
+                    ATM options could not be loaded. Try again later.
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label className="mb-2 block text-sm font-medium">
+                  Customer
+                </label>
+                <Select
+                  value={selectedCustomerId || null}
+                  items={customerItems}
+                  onValueChange={(value) =>
+                    setValue(
+                      "customerId",
+                      value === NO_CUSTOMER ? "" : (value ?? ""),
+                      {
+                        shouldDirty: true,
+                        shouldTouch: true,
+                        shouldValidate: true,
+                      },
+                    )
+                  }
+                  disabled={
+                    isPending ||
+                    !selectedATMId ||
+                    isLoadingCustomers ||
+                    isCustomersError ||
+                    Boolean(associatedCustomerId)
                   }
                 >
-                  {selectedCustomer
-                    ? getCustomerLabel(selectedCustomer)
-                    : undefined}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={NO_CUSTOMER}>No customer</SelectItem>
-                {customerOptions.map((customer) => (
-                  <SelectItem key={customer._id} value={customer._id}>
-                    {getCustomerLabel(customer)}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            {associatedCustomerId &&
-              !associatedCustomer &&
-              !isLoadingCustomers && (
-                <p className="mt-1 text-sm text-amber-700" role="status">
-                  This ATM has an associated Customer that is not available in
-                  the current Customer list.
-                </p>
+                  <SelectTrigger className="w-full">
+                    <SelectValue
+                      placeholder={
+                        !selectedATMId
+                          ? "Select an ATM first"
+                          : isLoadingCustomers
+                            ? "Loading customers..."
+                            : isCustomersError
+                              ? "Customer list unavailable"
+                              : "No customer"
+                      }
+                    >
+                      {selectedCustomer
+                        ? getCustomerLabel(selectedCustomer)
+                        : undefined}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NO_CUSTOMER}>No customer</SelectItem>
+                    {customerOptions.map((customer) => (
+                      <SelectItem key={customer._id} value={customer._id}>
+                        {getCustomerLabel(customer)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {associatedCustomerId &&
+                  !associatedCustomer &&
+                  !isLoadingCustomers && (
+                    <p className="mt-1 text-sm text-amber-700" role="status">
+                      This ATM has an associated Customer that is not available
+                      in the current Customer list.
+                    </p>
+                  )}
+                {isCustomersError && (
+                  <p className="mt-1 text-sm text-destructive">
+                    Customer options could not be loaded.
+                  </p>
+                )}
+                {errors.customerId && (
+                  <p className="mt-1 text-sm text-destructive">
+                    {errors.customerId.message}
+                  </p>
+                )}
+              </div>
+            </>
+          ) : (
+            <div className="space-y-3">
+              <div>
+                <label
+                  htmlFor="complaint-branch-search"
+                  className="mb-2 block text-sm font-medium"
+                >
+                  Search branches
+                </label>
+                <input
+                  id="complaint-branch-search"
+                  type="search"
+                  value={branchSearch}
+                  onChange={(event) => {
+                    setBranchSearch(event.target.value);
+                    setBranchPage(1);
+                  }}
+                  disabled={isPending}
+                  className="h-9 w-full rounded-lg border border-input bg-transparent px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                />
+              </div>
+              <div>
+                <label className="mb-2 block text-sm font-medium">
+                  Branch
+                </label>
+                <Select
+                  value={selectedBranchId || null}
+                  items={branchItems}
+                  onValueChange={(value) =>
+                    {
+                      const branch = branchOptions.find(
+                        (option) => option._id === value,
+                      );
+                      if (!branch) return;
+                      setValue("branchId", branch._id, {
+                        shouldDirty: true,
+                        shouldTouch: true,
+                        shouldValidate: true,
+                      });
+                      setSelectedBranchRecord(branch);
+                    }
+                  }
+                  disabled={
+                    isPending ||
+                    branchesQuery.isLoading ||
+                    branchesQuery.isError ||
+                    branches.length === 0
+                  }
+                >
+                  <SelectTrigger className="w-full">
+                    <SelectValue
+                      placeholder={
+                        branchesQuery.isLoading
+                          ? "Loading active branches..."
+                          : branchesQuery.isError
+                            ? "Branch list unavailable"
+                            : branches.length === 0
+                              ? "No active branches found"
+                              : "Select a branch"
+                      }
+                    >
+                      {selectedBranch
+                        ? getBranchLabel(selectedBranch)
+                        : undefined}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {branchOptions.map((branch) => (
+                      <SelectItem key={branch._id} value={branch._id}>
+                        {getBranchLabel(branch)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {errors.branchId && (
+                  <p className="mt-1 text-sm text-destructive">
+                    {errors.branchId.message}
+                  </p>
+                )}
+                {branchesQuery.isError && (
+                  <div className="mt-2 flex items-center justify-between gap-3 text-sm text-destructive">
+                    <span>Branch options could not be loaded.</span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void branchesQuery.refetch()}
+                      disabled={branchesQuery.isFetching}
+                    >
+                      {branchesQuery.isFetching ? "Retrying..." : "Retry"}
+                    </Button>
+                  </div>
+                )}
+              </div>
+              {branches.length > 0 && branchPageCount > 1 && (
+                <div className="flex items-center justify-end gap-3">
+                  <span className="text-sm text-muted-foreground">
+                    Page {Math.min(branchPage, branchPageCount)} of{" "}
+                    {branchPageCount}
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={branchPage <= 1 || branchesQuery.isFetching}
+                    onClick={() => setBranchPage((page) => page - 1)}
+                  >
+                    Previous
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={
+                      branchPage >= branchPageCount || branchesQuery.isFetching
+                    }
+                    onClick={() => setBranchPage((page) => page + 1)}
+                  >
+                    Next
+                  </Button>
+                </div>
               )}
-            {isCustomersError && (
-              <p className="mt-1 text-sm text-destructive">
-                Customer options could not be loaded.
-              </p>
-            )}
-            {errors.customerId && (
-              <p className="mt-1 text-sm text-destructive">
-                {errors.customerId.message}
-              </p>
-            )}
+            </div>
+          )}
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="complaint-raising-person-phone"
+                className="mb-2 block text-sm font-medium"
+              >
+                Complaint Raising Person Phone
+              </label>
+              <input
+                id="complaint-raising-person-phone"
+                type="tel"
+                {...register("complaintRaisingPersonPhone")}
+                maxLength={50}
+                disabled={isPending}
+                className="h-9 w-full rounded-lg border border-input bg-transparent px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="complaint-who-to-bill"
+                className="mb-2 block text-sm font-medium"
+              >
+                Who to Bill
+              </label>
+              <input
+                id="complaint-who-to-bill"
+                {...register("whoToBill")}
+                maxLength={200}
+                disabled={isPending}
+                className="h-9 w-full rounded-lg border border-input bg-transparent px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="complaint-follow-up-contact"
+                className="mb-2 block text-sm font-medium"
+              >
+                Follow-up Contact Number
+              </label>
+              <input
+                id="complaint-follow-up-contact"
+                type="tel"
+                {...register("followUpContactNumber")}
+                maxLength={50}
+                disabled={isPending}
+                className="h-9 w-full rounded-lg border border-input bg-transparent px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="complaint-address"
+                className="mb-2 block text-sm font-medium"
+              >
+                Address
+              </label>
+              <textarea
+                id="complaint-address"
+                {...register("address")}
+                maxLength={1000}
+                rows={2}
+                disabled={isPending}
+                className="w-full rounded-lg border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+              />
+            </div>
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
@@ -553,12 +901,43 @@ export default function CreateComplaintDialog({
             </Button>
             <Button
               type="submit"
-              disabled={isPending || isLoadingATMs || isATMsError}
+              disabled={
+                isPending ||
+                (targetType === "ATM" && (isLoadingATMs || isATMsError)) ||
+                (targetType === "BRANCH" &&
+                  (branchesQuery.isLoading || branchesQuery.isError))
+              }
             >
               {isPending ? "Creating..." : "Create Complaint"}
             </Button>
           </div>
         </form>
+
+        {createdComplaint && (
+          <div className="space-y-5">
+            <div className="space-y-2">
+              <DialogTitle>Complaint submitted successfully.</DialogTitle>
+              <DialogDescription>
+                What would you like to do next?
+              </DialogDescription>
+            </div>
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => handlePostCreationChoice("later")}
+              >
+                Create Job Later
+              </Button>
+              <Button
+                type="button"
+                onClick={() => handlePostCreationChoice("now")}
+              >
+                Create Job Now
+              </Button>
+            </div>
+          </div>
+        )}
       </DialogContent>
     </Dialog>
   );

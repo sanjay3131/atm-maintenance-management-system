@@ -6,6 +6,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CreateJobForm from "../src/features/jobs/components/CreateJobForm";
 import type { ATM } from "../src/features/atms/types/atm.types";
@@ -13,6 +14,8 @@ import type { Bank } from "../src/features/banks/types/bank.types";
 import type { Branch } from "../src/features/branches/types/branch.types";
 import type { Region } from "../src/features/users/services/region.service";
 import type { District } from "../src/features/users/types/district.types";
+import type { Employee } from "../src/services/employee.service";
+import type { Job } from "../src/features/jobs/types/job.types";
 
 const mocks = vi.hoisted(() => ({
   atms: [] as ATM[],
@@ -33,6 +36,13 @@ const mocks = vi.hoisted(() => ({
   branchDetailError: false,
   branchDetailErrorValue: null as unknown,
   createJob: vi.fn(),
+  assignJob: vi.fn(),
+  getJobById: vi.fn(),
+  employees: [] as Employee[],
+  employeesLoading: false,
+  employeesError: false,
+  employeesFetching: false,
+  refetchEmployees: vi.fn(),
   apiGet: vi.fn().mockResolvedValue({ data: { data: { complaints: [] } } }),
 }));
 
@@ -65,6 +75,27 @@ vi.mock("@/features/users/hooks/useDistricts", () => ({
 
 vi.mock("@/features/jobs/hooks/useCreateJob", () => ({
   useCreateJob: () => ({ mutate: mocks.createJob, isPending: false }),
+}));
+
+vi.mock("@/features/jobs/hooks/useAssignJob", () => ({
+  useAssignJob: () => ({
+    mutate: mocks.assignJob,
+    isPending: false,
+  }),
+}));
+
+vi.mock("@/features/employees/hooks/useEmployees", () => ({
+  useEmployees: () => ({
+    data: mocks.employees,
+    isLoading: mocks.employeesLoading,
+    isError: mocks.employeesError,
+    refetch: mocks.refetchEmployees,
+    isFetching: mocks.employeesFetching,
+  }),
+}));
+
+vi.mock("@/features/jobs/services/jobs.service", () => ({
+  getJobById: mocks.getJobById,
 }));
 
 vi.mock("@/features/jobs/components/JobWorkTypeFields", () => ({
@@ -185,7 +216,10 @@ const mappedBranch: Branch = {
 };
 
 function selectForLabel(label: string): HTMLSelectElement {
-  const select = screen.getByText(label).parentElement?.querySelector("select");
+  const select = screen
+    .getAllByText(label, { exact: true })
+    .map((element) => element.parentElement?.querySelector("select"))
+    .find((candidate) => candidate instanceof HTMLSelectElement);
   if (!(select instanceof HTMLSelectElement)) {
     throw new Error(`Could not find select for ${label}`);
   }
@@ -200,21 +234,26 @@ function optionValues(select: HTMLSelectElement): string[] {
 
 function renderForm(
   initialValues: {
+    initialTargetType?: "ATM" | "BRANCH";
     initialAtmId?: string;
+    initialBranchId?: string;
     initialComplaintId?: string;
   } = {},
-) {
-  const queryClient = new QueryClient({
+  onCreated: () => void = vi.fn(),
+  queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
-  });
+  }),
+) {
   render(
-    <QueryClientProvider client={queryClient}>
-      <CreateJobForm
-        {...initialValues}
-        onCancel={vi.fn()}
-        onCreated={vi.fn()}
-      />
-    </QueryClientProvider>,
+    <MemoryRouter>
+      <QueryClientProvider client={queryClient}>
+        <CreateJobForm
+          {...initialValues}
+          onCancel={vi.fn()}
+          onCreated={onCreated}
+        />
+      </QueryClientProvider>
+    </MemoryRouter>,
   );
 }
 
@@ -229,6 +268,13 @@ beforeEach(() => {
   mocks.regions = [region];
   mocks.districts = [district];
   mocks.createJob.mockReset();
+  mocks.assignJob.mockReset();
+  mocks.getJobById.mockReset();
+  mocks.employees = [];
+  mocks.employeesLoading = false;
+  mocks.employeesError = false;
+  mocks.employeesFetching = false;
+  mocks.refetchEmployees.mockReset();
   mocks.apiGet.mockReset();
   mocks.apiGet.mockResolvedValue({ data: { data: { complaints: [] } } });
   mocks.refetchBranches.mockReset();
@@ -354,6 +400,8 @@ describe("Create job target selection", () => {
               complaintNumber: "C-001",
               title: "Keypad issue",
               status: "OPEN",
+              targetType: "ATM",
+              atmId,
             },
           ],
         },
@@ -370,8 +418,12 @@ describe("Create job target selection", () => {
 
     expect(screen.getByLabelText("Search branches")).toBeTruthy();
     expect(selectForLabel("Branch")).toBeTruthy();
-    expect(screen.queryByText("Complaint", { exact: false })).toBeNull();
-    expect(screen.queryByText("ATM", { exact: true })).toBeNull();
+    expect(selectForLabel("Complaint").value).toBe("");
+    expect(
+      screen.queryAllByText("ATM", { exact: true }).some((element) =>
+        element.matches("label"),
+      ),
+    ).toBe(false);
 
     fireEvent.change(targetSelect, { target: { value: "ATM" } });
     await waitFor(() => {
@@ -402,6 +454,8 @@ describe("Create job target selection", () => {
               complaintNumber: "C-001",
               title: "Keypad issue",
               status: "OPEN",
+              targetType: "ATM",
+              atmId,
             },
           ],
         },
@@ -430,6 +484,161 @@ describe("Create job target selection", () => {
     });
     const payload = mocks.createJob.mock.calls[0][0];
     expect(payload).not.toHaveProperty("branchId");
+  });
+
+  it("prefills a matching Branch complaint and sends its ID with a Branch Job", async () => {
+    const complaintId = "64b000000000000000000003";
+    mocks.apiGet.mockResolvedValueOnce({
+      data: {
+        data: {
+          complaints: [
+            {
+              _id: complaintId,
+              complaintNumber: "C-BR-001",
+              title: "Branch power issue",
+              status: "OPEN",
+              targetType: "BRANCH",
+              branchId: unmappedBranch._id,
+            },
+          ],
+        },
+      },
+    });
+    renderForm({
+      initialTargetType: "BRANCH",
+      initialBranchId: unmappedBranch._id,
+      initialComplaintId: complaintId,
+      initialTitle: "Branch power issue",
+      initialDescription: "Inspect the branch power supply.",
+    });
+
+    await waitFor(() => {
+      expect(selectForLabel("Branch").value).toBe(unmappedBranch._id);
+      expect(selectForLabel("Complaint").value).toBe(complaintId);
+    });
+    expect(mocks.apiGet).toHaveBeenCalledWith(
+      "/complaints",
+      expect.objectContaining({
+        params: expect.objectContaining({
+          targetType: "BRANCH",
+          branchId: unmappedBranch._id,
+        }),
+      }),
+    );
+    expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe(
+      "Branch power issue",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Create job" }));
+
+    await waitFor(() => expect(mocks.createJob).toHaveBeenCalledOnce());
+    expect(mocks.createJob.mock.calls[0][0]).toEqual(
+      expect.objectContaining({
+        targetType: "BRANCH",
+        branchId: unmappedBranch._id,
+        complaintId,
+        title: "Branch power issue",
+        description: "Inspect the branch power supply.",
+      }),
+    );
+    expect(mocks.createJob.mock.calls[0][0]).not.toHaveProperty("atmId");
+  });
+
+  it("waits for refreshed complaint options before allowing a prefilling Job", async () => {
+    const complaintId = "64b000000000000000000003";
+    let resolveComplaints!: (response: {
+      data: { data: { complaints: unknown[] } };
+    }) => void;
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    queryClient.setQueryData(
+      ["job-create-complaints", "BRANCH", unmappedBranch._id],
+      [],
+    );
+    mocks.apiGet.mockReturnValue(
+      new Promise((resolve) => {
+        resolveComplaints = resolve;
+      }),
+    );
+    renderForm(
+      {
+        initialTargetType: "BRANCH",
+        initialBranchId: unmappedBranch._id,
+        initialComplaintId: complaintId,
+      },
+      undefined,
+      queryClient,
+    );
+
+    await waitFor(() => expect(mocks.apiGet).toHaveBeenCalledOnce());
+    expect(
+      (screen.getByRole("button", { name: "Create job" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    resolveComplaints({
+      data: {
+        data: {
+          complaints: [
+            {
+              _id: complaintId,
+              complaintNumber: "C-BR-001",
+              title: "Branch power issue",
+              status: "OPEN",
+              targetType: "BRANCH",
+              branchId: unmappedBranch._id,
+            },
+          ],
+        },
+      },
+    });
+
+    await waitFor(() =>
+      expect(selectForLabel("Complaint").value).toBe(complaintId),
+    );
+    expect(
+      (screen.getByRole("button", { name: "Create job" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+  });
+
+  it("does not submit a complaint whose target does not match the selected Branch", async () => {
+    const complaintId = "64b000000000000000000003";
+    mocks.apiGet.mockResolvedValueOnce({
+      data: {
+        data: {
+          complaints: [
+            {
+              _id: complaintId,
+              complaintNumber: "C-ATM-001",
+              title: "ATM issue",
+              status: "OPEN",
+              targetType: "ATM",
+              atmId: "64b000000000000000000001",
+            },
+          ],
+        },
+      },
+    });
+    renderForm();
+    fireEvent.change(selectForLabel("Job target"), {
+      target: { value: "BRANCH" },
+    });
+    fireEvent.change(selectForLabel("Branch"), {
+      target: { value: unmappedBranch._id },
+    });
+
+    await waitFor(() =>
+      expect(selectForLabel("Complaint").options.length).toBeGreaterThan(1),
+    );
+    fireEvent.change(selectForLabel("Complaint"), {
+      target: { value: complaintId },
+    });
+    fireEvent.change(screen.getByLabelText("Title"), {
+      target: { value: "Inspect branch entrance" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create job" }));
+
+    await waitFor(() => expect(mocks.createJob).not.toHaveBeenCalled());
   });
 
   it("loads active Branches, keeps unmapped Branches available, and disables that query for ATM Jobs", async () => {
@@ -798,6 +1007,390 @@ describe("Create job target selection", () => {
       target: { value: "BRANCH" },
     });
     expect(screen.getByText("No active branches are available.")).toBeTruthy();
+  });
+});
+
+function makeEmployee(
+  employeeId: string,
+  userId: string,
+  overrides: Partial<Employee> = {},
+): Employee {
+  return {
+    _id: employeeId,
+    employeeCode: `E-${employeeId}`,
+    designation: "Technician",
+    department: "Maintenance",
+    joiningDate: "2026-01-01",
+    employmentType: "full-time",
+    status: "active",
+    userId: {
+      _id: userId,
+      firstName: `Employee ${employeeId}`,
+      email: `${userId}@example.test`,
+      userType: "employee",
+      status: "active",
+    },
+    districtIds: [],
+    assignedAtmIds: [],
+    regionIds: [],
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+describe("Optional employee assignment", () => {
+  it("keeps unchecked assignment as Job creation only", async () => {
+    const atmId = "64b000000000000000000001";
+    mocks.atms = [
+      makeATM(
+        atmId,
+        "ATM-001",
+        { _id: "bank-1", bankName: "Bank One" },
+        { _id: "region-1", name: "North" },
+        { _id: "district-1", districtName: "Central" },
+      ),
+    ];
+    renderForm();
+
+    fireEvent.change(screen.getByLabelText("Title"), {
+      target: { value: "Replace keypad" },
+    });
+    fireEvent.change(selectForLabel("ATM"), {
+      target: { value: atmId },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create job" }));
+
+    await waitFor(() => expect(mocks.createJob).toHaveBeenCalledOnce());
+    expect(mocks.assignJob).not.toHaveBeenCalled();
+  });
+
+  it("requires an employee before submission when assignment is checked", async () => {
+    mocks.employees = [makeEmployee("employee-1", "user-1")];
+    mocks.atms = [
+      makeATM(
+        "64b000000000000000000001",
+        "ATM-001",
+        { _id: "bank-1", bankName: "Bank One" },
+        { _id: "region-1", name: "North" },
+        { _id: "district-1", districtName: "Central" },
+      ),
+    ];
+    renderForm();
+
+    fireEvent.change(screen.getByLabelText("Title"), {
+      target: { value: "Replace keypad" },
+    });
+    fireEvent.change(selectForLabel("ATM"), {
+      target: { value: "64b000000000000000000001" },
+    });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Assign employee now" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create job" }));
+
+    expect(
+      await screen.findByText("Select an eligible employee to continue."),
+    ).toBeTruthy();
+    expect(mocks.createJob).not.toHaveBeenCalled();
+  });
+
+  it("creates an ATM Job before assigning the selected employee linked User ID", async () => {
+    const atmId = "64b000000000000000000001";
+    mocks.employees = [makeEmployee("employee-1", "linked-user-1")];
+    mocks.atms = [
+      makeATM(
+        atmId,
+        "ATM-001",
+        { _id: "bank-1", bankName: "Bank One" },
+        { _id: "region-1", name: "North" },
+        { _id: "district-1", districtName: "Central" },
+      ),
+    ];
+    renderForm();
+
+    fireEvent.change(screen.getByLabelText("Title"), {
+      target: { value: "Replace keypad" },
+    });
+    fireEvent.change(selectForLabel("ATM"), {
+      target: { value: atmId },
+    });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Assign employee now" }));
+    fireEvent.change(selectForLabel("Employee"), {
+      target: { value: "linked-user-1" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create job" }));
+
+    await waitFor(() => expect(mocks.createJob).toHaveBeenCalledOnce());
+    expect(mocks.assignJob).not.toHaveBeenCalled();
+
+    const createOptions = mocks.createJob.mock.calls[0][1];
+    createOptions.onSuccess({
+      _id: "job-created-1",
+      jobId: "JOB-001",
+      jobNumber: "JOB-001",
+      title: "Replace keypad",
+      targetType: "ATM",
+      workType: "repair",
+      priority: "medium",
+      status: "PENDING",
+      createdAt: "2026-12-14T00:00:00.000Z",
+    } satisfies Job);
+
+    await waitFor(() =>
+      expect(mocks.assignJob).toHaveBeenCalledWith(
+        { jobId: "job-created-1", employeeId: "linked-user-1" },
+        expect.any(Object),
+      ),
+    );
+  });
+
+  it("supports Branch Job assignment with the existing Branch verification", async () => {
+    mocks.employees = [makeEmployee("employee-branch", "branch-user")];
+    renderForm();
+
+    fireEvent.change(selectForLabel("Job target"), {
+      target: { value: "BRANCH" },
+    });
+    fireEvent.change(selectForLabel("Branch"), {
+      target: { value: unmappedBranch._id },
+    });
+    fireEvent.change(screen.getByLabelText("Title"), {
+      target: { value: "Inspect branch entrance" },
+    });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Assign employee now" }));
+    fireEvent.change(selectForLabel("Employee"), {
+      target: { value: "branch-user" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create job" }));
+
+    await waitFor(() => expect(mocks.createJob).toHaveBeenCalledOnce());
+    const payload = mocks.createJob.mock.calls[0][0];
+    expect(payload.targetType).toBe("BRANCH");
+    expect(payload.branchId).toBe(unmappedBranch._id);
+  });
+
+  it("keeps complaint prefill and assignment in the same Job payload", async () => {
+    const atmId = "64b000000000000000000001";
+    const complaintId = "64b000000000000000000003";
+    mocks.employees = [makeEmployee("employee-complaint", "complaint-user")];
+    mocks.atms = [
+      makeATM(
+        atmId,
+        "ATM-001",
+        { _id: "bank-1", bankName: "Bank One" },
+        { _id: "region-1", name: "North" },
+        { _id: "district-1", districtName: "Central" },
+      ),
+    ];
+    mocks.apiGet.mockResolvedValue({
+      data: {
+        data: {
+          complaints: [{
+            _id: complaintId,
+            complaintNumber: "C-001",
+            title: "Keypad issue",
+            status: "OPEN",
+            targetType: "ATM",
+            atmId,
+          }],
+        },
+      },
+    });
+    renderForm({ initialAtmId: atmId, initialComplaintId: complaintId });
+
+    await waitFor(() => expect(selectForLabel("Complaint").value).toBe(complaintId));
+    fireEvent.change(screen.getByLabelText("Title"), {
+      target: { value: "Resolve keypad complaint" },
+    });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Assign employee now" }));
+    fireEvent.change(selectForLabel("Employee"), {
+      target: { value: "complaint-user" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create job" }));
+
+    await waitFor(() => expect(mocks.createJob).toHaveBeenCalledOnce());
+    expect(mocks.createJob.mock.calls[0][0]).toEqual(
+      expect.objectContaining({
+        targetType: "ATM",
+        atmId,
+        complaintId,
+      }),
+    );
+  });
+
+  it("retains the Job and provides retry when assignment fails", async () => {
+    const atmId = "64b000000000000000000001";
+    mocks.employees = [makeEmployee("employee-1", "linked-user-1")];
+    mocks.atms = [
+      makeATM(
+        atmId,
+        "ATM-001",
+        { _id: "bank-1", bankName: "Bank One" },
+        { _id: "region-1", name: "North" },
+        { _id: "district-1", districtName: "Central" },
+      ),
+    ];
+    mocks.getJobById.mockResolvedValue({
+      _id: "job-created-1",
+      jobId: "JOB-001",
+      jobNumber: "JOB-001",
+      title: "Replace keypad",
+      workType: "repair",
+      priority: "medium",
+      status: "PENDING",
+      assignedEmployeeId: null,
+      createdAt: "2026-12-14T00:00:00.000Z",
+    } satisfies Job);
+    renderForm();
+
+    fireEvent.change(screen.getByLabelText("Title"), {
+      target: { value: "Replace keypad" },
+    });
+    fireEvent.change(selectForLabel("ATM"), { target: { value: atmId } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Assign employee now" }));
+    fireEvent.change(selectForLabel("Employee"), {
+      target: { value: "linked-user-1" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create job" }));
+
+    const createOptions = await waitFor(() => mocks.createJob.mock.calls[0]?.[1]).then(
+      () => mocks.createJob.mock.calls[0][1],
+    );
+    createOptions.onSuccess({
+      _id: "job-created-1",
+      jobId: "JOB-001",
+      jobNumber: "JOB-001",
+      title: "Replace keypad",
+      workType: "repair",
+      priority: "medium",
+      status: "PENDING",
+      createdAt: "2026-12-14T00:00:00.000Z",
+    } satisfies Job);
+
+    const assignOptions = await waitFor(() => mocks.assignJob.mock.calls[0]?.[1]).then(
+      () => mocks.assignJob.mock.calls[0][1],
+    );
+    assignOptions.onError(new Error("Assignment unavailable"));
+
+    expect(
+      await screen.findByText(/The Job was created, but assignment failed/i),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retry Assignment" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open Job Details" })).toBeTruthy();
+  });
+
+  it("retry uses the same Job ID and does not create another Job", async () => {
+    const atmId = "64b000000000000000000001";
+    mocks.employees = [makeEmployee("employee-1", "linked-user-1")];
+    mocks.atms = [
+      makeATM(
+        atmId,
+        "ATM-001",
+        { _id: "bank-1", bankName: "Bank One" },
+        { _id: "region-1", name: "North" },
+        { _id: "district-1", districtName: "Central" },
+      ),
+    ];
+    mocks.getJobById.mockResolvedValue({
+      _id: "job-created-1",
+      jobId: "JOB-001",
+      jobNumber: "JOB-001",
+      title: "Replace keypad",
+      workType: "repair",
+      priority: "medium",
+      status: "PENDING",
+      assignedEmployeeId: null,
+      createdAt: "2026-12-14T00:00:00.000Z",
+    } satisfies Job);
+    renderForm();
+
+    fireEvent.change(screen.getByLabelText("Title"), {
+      target: { value: "Replace keypad" },
+    });
+    fireEvent.change(selectForLabel("ATM"), { target: { value: atmId } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Assign employee now" }));
+    fireEvent.change(selectForLabel("Employee"), {
+      target: { value: "linked-user-1" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create job" }));
+
+    await waitFor(() => expect(mocks.createJob).toHaveBeenCalledOnce());
+    const createOptions = mocks.createJob.mock.calls[0][1];
+    createOptions.onSuccess({
+      _id: "job-created-1",
+      jobId: "JOB-001",
+      jobNumber: "JOB-001",
+      title: "Replace keypad",
+      workType: "repair",
+      priority: "medium",
+      status: "PENDING",
+      createdAt: "2026-12-14T00:00:00.000Z",
+    } satisfies Job);
+    const assignOptions = mocks.assignJob.mock.calls[0][1];
+    assignOptions.onError(new Error("Assignment unavailable"));
+    await screen.findByRole("button", { name: "Retry Assignment" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry Assignment" }));
+
+    await waitFor(() => expect(mocks.assignJob).toHaveBeenCalledTimes(2));
+    expect(mocks.createJob).toHaveBeenCalledOnce();
+    expect(mocks.assignJob.mock.calls[1][0]).toEqual({
+      jobId: "job-created-1",
+      employeeId: "linked-user-1",
+    });
+  });
+
+  it("does not repeat assignment when a fetch confirms the employee was assigned already", async () => {
+    const atmId = "64b000000000000000000001";
+    mocks.employees = [makeEmployee("employee-1", "linked-user-1")];
+    mocks.atms = [
+      makeATM(
+        atmId,
+        "ATM-001",
+        { _id: "bank-1", bankName: "Bank One" },
+        { _id: "region-1", name: "North" },
+        { _id: "district-1", districtName: "Central" },
+      ),
+    ];
+    const onCreated = vi.fn();
+    mocks.getJobById.mockResolvedValue({
+      _id: "job-created-1",
+      jobId: "JOB-001",
+      jobNumber: "JOB-001",
+      title: "Replace keypad",
+      workType: "repair",
+      priority: "medium",
+      status: "ASSIGNED",
+      assignedEmployeeId: "linked-user-1",
+      createdAt: "2026-12-14T00:00:00.000Z",
+    } satisfies Job);
+    renderForm({}, onCreated);
+
+    fireEvent.change(screen.getByLabelText("Title"), {
+      target: { value: "Replace keypad" },
+    });
+    fireEvent.change(selectForLabel("ATM"), { target: { value: atmId } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Assign employee now" }));
+    fireEvent.change(selectForLabel("Employee"), {
+      target: { value: "linked-user-1" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create job" }));
+
+    await waitFor(() => expect(mocks.createJob).toHaveBeenCalledOnce());
+    const createOptions = mocks.createJob.mock.calls[0][1];
+    createOptions.onSuccess({
+      _id: "job-created-1",
+      jobId: "JOB-001",
+      jobNumber: "JOB-001",
+      title: "Replace keypad",
+      workType: "repair",
+      priority: "medium",
+      status: "PENDING",
+      createdAt: "2026-12-14T00:00:00.000Z",
+    } satisfies Job);
+    mocks.assignJob.mock.calls[0][1].onError(new Error("Response lost"));
+
+    await waitFor(() => expect(onCreated).toHaveBeenCalledOnce());
+    expect(mocks.assignJob).toHaveBeenCalledOnce();
   });
 });
 

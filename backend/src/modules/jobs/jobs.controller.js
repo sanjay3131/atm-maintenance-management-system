@@ -630,12 +630,20 @@ export const createJob = asyncHandler(async (req, res) => {
           description,
           branchId,
           branchSnapshot,
+          ...(complaintId ? { complaintId } : {}),
           workType: workType || "repair",
           ...(acSubType ? { acSubType } : {}),
           priority: priority || "medium",
           status: JOB_STATUS.PENDING,
           createdBy: req.user._id,
         };
+        if (complaintId) {
+          return createJobWithComplaint({
+            jobData,
+            updatedBy: req.user._id,
+            session,
+          });
+        }
         const [createdJob] = await Job.create([jobData], { session });
         return createdJob;
       },

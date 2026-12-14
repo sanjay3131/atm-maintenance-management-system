@@ -8,6 +8,8 @@ import {
 } from "../src/modules/complaints/complaintJobIntegrity.service.js";
 import Job from "../src/modules/jobs/jobs.model.js";
 import JobHistory from "../src/modules/jobs/jobHistory.model.js";
+import Employee from "../src/modules/employees/employee.model.js";
+import User from "../src/modules/users/user.model.js";
 import {
   acceptJob,
   approveJob,
@@ -28,6 +30,8 @@ const complaintId = "64b000000000000000000082";
 const replacementJobId = "64b000000000000000000083";
 const adminId = "64b000000000000000000084";
 const employeeId = "64b000000000000000000085";
+const branchA = "64b000000000000000000088";
+const branchB = "64b000000000000000000089";
 
 const query = (value) => ({
   session() {
@@ -54,13 +58,21 @@ const invoke = (handler, req) =>
   });
 
 async function withMocks(
-  { status = JOB_STATUS.PENDING, complaint, usageRecords = [] } = {},
+  {
+    status = JOB_STATUS.PENDING,
+    complaint,
+    usageRecords = [],
+    targetType,
+    branchId,
+  } = {},
   callback,
 ) {
   const job = {
     _id: jobId,
     jobId: "JOB-20261009-001",
-    atmId: "64b000000000000000000086",
+    atmId: targetType === "BRANCH" ? undefined : "64b000000000000000000086",
+    ...(targetType ? { targetType } : {}),
+    ...(branchId ? { branchId } : {}),
     status,
     isDeleted: false,
     assignedEmployeeId: employeeId,
@@ -73,13 +85,15 @@ async function withMocks(
   const complaintDoc = complaint
     ? {
         _id: complaintId,
-        atmId: job.atmId,
+        atmId: targetType === "BRANCH" ? undefined : job.atmId,
         jobId,
         status: "RESOLVED",
         jobLinkHistory: [],
         async save() {
           return this;
         },
+        ...(targetType ? { targetType } : {}),
+        ...(branchId ? { branchId } : {}),
         ...complaint,
       }
     : null;
@@ -98,6 +112,8 @@ async function withMocks(
     [Complaint, "findById", Complaint.findById],
     [Complaint, "findOne", Complaint.findOne],
     [JobHistory, "create", JobHistory.create],
+    [Employee, "find", Employee.find],
+    [User, "find", User.find],
   ];
   mongoose.startSession = async () => session;
   Job.findById = () => query(job);
@@ -118,6 +134,14 @@ async function withMocks(
     historyEntries.push(...entries);
     return entries;
   };
+  Employee.find = User.find = () => ({
+    select() {
+      return this;
+    },
+    async lean() {
+      return [];
+    },
+  });
 
   try {
     await callback({ job, complaint: complaintDoc, historyEntries, createdJobs });
@@ -220,6 +244,55 @@ test("cancellation retains material snapshots, records audit fields, and release
         historyEntries[0].details.previousComplaintStatus,
         "RESOLVED",
       );
+    },
+  );
+});
+
+test("cancellation preserves a matching Branch Complaint and rejects a different Branch", async () => {
+  await withMocks(
+    {
+      targetType: "BRANCH",
+      branchId: branchA,
+      complaint: {
+        targetType: "BRANCH",
+        branchId: branchA,
+      },
+    },
+    async ({ job, complaint, historyEntries }) => {
+      await cancelJobAndPreserveComplaintHistory({
+        jobId,
+        cancelledBy: adminId,
+        reason: "Branch work no longer required",
+      });
+      assert.equal(job.status, JOB_STATUS.CANCELLED);
+      assert.equal(complaint.jobId, null);
+      assert.equal(complaint.jobLinkHistory.length, 1);
+      assert.equal(historyEntries.length, 1);
+    },
+  );
+
+  await withMocks(
+    {
+      targetType: "BRANCH",
+      branchId: branchA,
+      complaint: {
+        targetType: "BRANCH",
+        branchId: branchB,
+      },
+    },
+    async ({ job, complaint, historyEntries }) => {
+      await assert.rejects(
+        cancelJobAndPreserveComplaintHistory({
+          jobId,
+          cancelledBy: adminId,
+          reason: "Branch work no longer required",
+        }),
+        { statusCode: 400 },
+      );
+      assert.equal(job.status, JOB_STATUS.PENDING);
+      assert.equal(complaint.status, "RESOLVED");
+      assert.equal(complaint.jobId, jobId);
+      assert.equal(historyEntries.length, 0);
     },
   );
 });

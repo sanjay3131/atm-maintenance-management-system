@@ -78,9 +78,46 @@ const clearStaleComplaintJobReference = async (complaint, session) => {
   await complaint.save({ session });
 };
 
-const assertSameATM = (complaint, job) => {
-  if (!sameId(complaint.atmId, job.atmId)) {
-    throw new ApiError(400, "Job must be for the same ATM as the complaint");
+const getComplaintTarget = (complaint) => {
+  const targetType = complaint.targetType ?? (complaint.atmId ? "ATM" : undefined);
+  if (targetType === "ATM") {
+    return { targetType, targetId: complaint.atmId };
+  }
+  if (targetType === "BRANCH") {
+    return { targetType, targetId: complaint.branchId };
+  }
+  throw new ApiError(400, "Complaint and Job must have matching valid targets");
+};
+
+const getJobTarget = (job) => {
+  const targetType =
+    job.getTargetType?.() ?? job.targetType ?? (job.atmId ? "ATM" : undefined);
+  if (targetType === "ATM") {
+    return { targetType, targetId: job.atmId };
+  }
+  if (targetType === "BRANCH") {
+    return { targetType, targetId: job.branchId };
+  }
+  throw new ApiError(400, "Complaint and Job must have matching valid targets");
+};
+
+export const assertComplaintJobTargetMatches = (complaint, job) => {
+  const complaintTarget = getComplaintTarget(complaint);
+  const jobTarget = getJobTarget(job);
+
+  if (complaintTarget.targetType !== jobTarget.targetType) {
+    throw new ApiError(400, "Job must have the same target type as the complaint");
+  }
+  if (
+    !complaintTarget.targetId ||
+    !jobTarget.targetId ||
+    !sameId(complaintTarget.targetId, jobTarget.targetId)
+  ) {
+    const targetName = complaintTarget.targetType === "ATM" ? "ATM" : "Branch";
+    throw new ApiError(
+      400,
+      `Job must be for the same ${targetName} as the complaint`,
+    );
   }
 };
 
@@ -97,7 +134,7 @@ export const linkComplaintAndJob = async ({
     }
 
     const job = await findActiveJob(jobId, session);
-    assertSameATM(complaint, job);
+    assertComplaintJobTargetMatches(complaint, job);
 
     const alreadyLinked =
       sameId(complaint.jobId, job._id) &&
@@ -159,9 +196,7 @@ export const createJobWithComplaint = async ({
     if (complaint.jobId) {
       await clearStaleComplaintJobReference(complaint, session);
     }
-    if (!sameId(complaint.atmId, jobData.atmId)) {
-      throw new ApiError(400, "Job must be for the same ATM as the complaint");
-    }
+    assertComplaintJobTargetMatches(complaint, jobData);
 
     const [job] = await Job.create([jobData], { session });
     complaint.jobId = job._id;
@@ -195,7 +230,7 @@ export const closeJobAndComplaint = async ({ jobId, closedBy }) =>
       if (!sameId(complaint.jobId, job._id)) {
         throw new ApiError(409, "Job and complaint relationship is inconsistent");
       }
-      assertSameATM(complaint, job);
+      assertComplaintJobTargetMatches(complaint, job);
 
       if (complaint.status !== "CLOSED") {
         complaint.status = "CLOSED";
@@ -270,7 +305,7 @@ export const cancelJobAndPreserveComplaintHistory = async ({
           "Job and complaint relationship is inconsistent",
         );
       }
-      assertSameATM(complaint, job);
+      assertComplaintJobTargetMatches(complaint, job);
       if (complaint.status === "CLOSED") {
         throw new ApiError(409, "Cannot cancel a job linked to a closed complaint");
       }

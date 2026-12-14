@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { isAxiosError } from "axios";
 import { useForm } from "react-hook-form";
+import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import api from "@/lib/axios";
 import { useBanks } from "@/features/banks/hooks/useBanks";
@@ -13,7 +14,7 @@ import { getATMDisplayId } from "@/features/atms/atmDisplay.utils";
 import { useATMs } from "@/features/atms/hooks/useATMs";
 import { useDistricts } from "@/features/users/hooks/useDistricts";
 import { useRegionsByBank } from "@/features/users/hooks/useRegionsByBank";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Select,
   SelectContent,
@@ -21,7 +22,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { useEmployees } from "@/features/employees/hooks/useEmployees";
+import type { Employee } from "@/services/employee.service";
 import { useCreateJob } from "../hooks/useCreateJob";
+import { useAssignJob } from "../hooks/useAssignJob";
+import { getJobById } from "../services/jobs.service";
 import JobWorkTypeFields from "./JobWorkTypeFields";
 import {
   createJobFormSchema,
@@ -30,6 +35,7 @@ import {
 import type { ATM } from "@/features/atms/types/atm.types";
 import type {
   CreateJobData,
+  Job,
   JobPriority,
   SelectableJobWorkType,
 } from "../types/job.types";
@@ -46,7 +52,10 @@ interface ATMFilterOption {
 interface CreateJobFormProps {
   onCancel: () => void;
   onCreated: () => void;
+  onWorkflowBusyChange?: (busy: boolean) => void;
+  initialTargetType?: "ATM" | "BRANCH";
   initialAtmId?: string;
+  initialBranchId?: string;
   initialComplaintId?: string;
   initialTitle?: string;
   initialDescription?: string;
@@ -57,7 +66,34 @@ interface ComplaintOption {
   complaintNumber: string;
   title: string;
   status: string;
+  targetType?: "ATM" | "BRANCH";
+  atmId?: string | { _id?: string } | null;
+  branchId?: string | { _id?: string } | null;
   jobId?: string | { _id: string } | null;
+}
+
+function getReferenceId(
+  value: string | { _id?: string } | null | undefined,
+) {
+  return typeof value === "string" ? value : value?._id;
+}
+
+function complaintMatchesTarget(
+  complaint: ComplaintOption,
+  targetType: "ATM" | "BRANCH",
+  targetId: string,
+) {
+  const atmId = getReferenceId(complaint.atmId);
+  const branchId = getReferenceId(complaint.branchId);
+  const complaintTargetType =
+    complaint.targetType ?? (atmId ? "ATM" : undefined);
+  const complaintTargetId = targetType === "ATM" ? atmId : branchId;
+  const otherTargetId = targetType === "ATM" ? branchId : atmId;
+  return (
+    complaintTargetType === targetType &&
+    complaintTargetId === targetId &&
+    !otherTargetId
+  );
 }
 
 const priorities: JobPriority[] = ["low", "medium", "high", "critical"];
@@ -76,12 +112,15 @@ function getUniqueATMFilterOptions(
   );
 }
 
-function getErrorMessage(error: unknown) {
+function getErrorMessage(
+  error: unknown,
+  fallback = "Unable to create the job.",
+) {
   if (isAxiosError<{ message?: string }>(error)) {
-    return error.response?.data?.message || "Unable to create the job.";
+    return error.response?.data?.message || fallback;
   }
 
-  return error instanceof Error ? error.message : "Unable to create the job.";
+  return error instanceof Error ? error.message : fallback;
 }
 
 function getBranchOptionLabel(branch: Branch) {
@@ -90,10 +129,27 @@ function getBranchOptionLabel(branch: Branch) {
   }`;
 }
 
+function getEmployeeDisplayName(employee: Employee) {
+  const name = [employee.userId.firstName, employee.userId.lastName]
+    .filter(Boolean)
+    .join(" ");
+  return name || "Employee";
+}
+
+function getAssignedEmployeeUserId(job: Job) {
+  return typeof job.assignedEmployeeId === "object" &&
+    job.assignedEmployeeId !== null
+    ? job.assignedEmployeeId._id
+    : job.assignedEmployeeId;
+}
+
 export default function CreateJobForm({
   onCancel,
   onCreated,
+  onWorkflowBusyChange,
+  initialTargetType,
   initialAtmId,
+  initialBranchId,
   initialComplaintId,
   initialTitle,
   initialDescription,
@@ -106,6 +162,26 @@ export default function CreateJobForm({
     isFetching: isFetchingATMs,
   } = useATMs();
   const createJobMutation = useCreateJob();
+  const assignJobMutation = useAssignJob();
+  const [assignEmployeeNow, setAssignEmployeeNow] = useState(false);
+  const [employeeId, setEmployeeId] = useState("");
+  const [employeeSelectionError, setEmployeeSelectionError] = useState("");
+  const [createdJob, setCreatedJob] = useState<Job | null>(null);
+  const [createdJobEmployee, setCreatedJobEmployee] =
+    useState<Employee | null>(null);
+  const [assignmentError, setAssignmentError] = useState("");
+  const [isWorkflowBusy, setIsWorkflowBusy] = useState(false);
+  const workflowBusyRef = useRef(false);
+  const creationInProgressRef = useRef(false);
+  const assignmentInProgressRef = useRef(false);
+  const createdJobRef = useRef<Job | null>(null);
+  const {
+    data: employees = [],
+    isLoading: isEmployeesLoading,
+    isError: isEmployeesError,
+    refetch: refetchEmployees,
+    isFetching: isEmployeesFetching,
+  } = useEmployees(assignEmployeeNow);
   const {
     register,
     handleSubmit,
@@ -117,9 +193,9 @@ export default function CreateJobForm({
     defaultValues: {
       title: initialTitle ?? "",
       description: initialDescription ?? "",
-      targetType: "ATM",
+      targetType: initialTargetType ?? "ATM",
       atmId: "",
-      branchId: "",
+      branchId: initialBranchId ?? "",
       complaintId: "",
       workType: "repair",
       priority: "medium",
@@ -128,16 +204,33 @@ export default function CreateJobForm({
 
   const [atmPrefillStatus, setAtmPrefillStatus] = useState<
     "pending" | "applied" | "unavailable"
-  >(initialAtmId ? "pending" : "unavailable");
+  >(
+    initialAtmId && (initialTargetType ?? "ATM") === "ATM"
+      ? "pending"
+      : "unavailable",
+  );
   const [complaintPrefillStatus, setComplaintPrefillStatus] = useState<
     "pending" | "applied" | "unavailable"
   >(initialComplaintId ? "pending" : "unavailable");
   const selectedTargetType = watch("targetType");
   const selectedATMId = watch("atmId");
+  const selectedBranchId = watch("branchId");
   const selectedComplaintId = watch("complaintId");
   const selectedWorkType = watch("workType");
   const selectedAcSubType = watch("acSubType");
   const selectedATM = atms.find((atm) => atm._id === selectedATMId);
+  const selectedTargetId =
+    selectedTargetType === "ATM" ? selectedATMId : selectedBranchId;
+  const eligibleEmployees = employees.filter(
+    (employee) =>
+      employee.status === "active" &&
+      employee.userId?.status === "active" &&
+      employee.userId.userType === "employee" &&
+      Boolean(employee.userId._id),
+  );
+  const selectedEmployee = eligibleEmployees.find(
+    (employee) => employee.userId._id === employeeId,
+  );
   const [bankFilter, setBankFilter] = useState("");
   const [regionFilter, setRegionFilter] = useState("");
   const [districtFilter, setDistrictFilter] = useState("");
@@ -196,7 +289,6 @@ export default function CreateJobForm({
   const [isVerifyingBranch, setIsVerifyingBranch] = useState(false);
   const [branchVerificationMessage, setBranchVerificationMessage] =
     useState("");
-  const selectedBranchId = watch("branchId");
   const isBranchTarget = selectedTargetType === "BRANCH";
   const banksQuery = useBanks();
   const banks = banksQuery.data ?? [];
@@ -311,14 +403,35 @@ export default function CreateJobForm({
     refetch: refetchComplaints,
     isFetching: areComplaintsFetching,
   } = useQuery({
-    queryKey: ["job-create-complaints", selectedATMId],
-    enabled: Boolean(selectedATMId),
+    queryKey: [
+      "job-create-complaints",
+      selectedTargetType,
+      selectedTargetType === "ATM" ? selectedATMId : selectedBranchId,
+    ],
+    enabled: Boolean(
+      selectedTargetType === "ATM" ? selectedATMId : selectedBranchId,
+    ),
     queryFn: async () => {
-      const response = await api.get<{
-        data: { complaints: ComplaintOption[] };
-      }>(`/complaints/atm/${selectedATMId}`, {
-        params: { page: 1, limit: 50 },
-      });
+      const targetId =
+        selectedTargetType === "ATM" ? selectedATMId : selectedBranchId;
+      if (!targetId) return [];
+      const response =
+        selectedTargetType === "ATM"
+          ? await api.get<{
+              data: { complaints: ComplaintOption[] };
+            }>(`/complaints/atm/${targetId}`, {
+              params: { page: 1, limit: 50 },
+            })
+          : await api.get<{
+              data: { complaints: ComplaintOption[] };
+            }>("/complaints", {
+              params: {
+                targetType: "BRANCH",
+                branchId: targetId,
+                page: 1,
+                limit: 50,
+              },
+            });
 
       return response.data.data.complaints.filter(
         (complaint) =>
@@ -331,6 +444,114 @@ export default function CreateJobForm({
   const selectedComplaint = complaints.find(
     (complaint) => complaint._id === selectedComplaintId,
   );
+
+  const setWorkflowBusy = (busy: boolean) => {
+    workflowBusyRef.current = busy;
+    setIsWorkflowBusy(busy);
+    onWorkflowBusyChange?.(busy);
+  };
+
+  const completeAssignment = (job: Job) => {
+    assignmentInProgressRef.current = false;
+    creationInProgressRef.current = false;
+    setWorkflowBusy(false);
+    toast.success(
+      `Job ${job.jobNumber || job.jobId} created and assigned successfully.`,
+    );
+    onCreated();
+  };
+
+  const handleAssignmentFailure = async (
+    job: Job,
+    assignedUserId: string,
+    error: unknown,
+  ) => {
+    try {
+      const currentJob = await getJobById(job._id);
+      const currentAssigneeId = getAssignedEmployeeUserId(currentJob);
+      if (currentAssigneeId?.toLowerCase() === assignedUserId.toLowerCase()) {
+        completeAssignment(currentJob);
+        return;
+      }
+
+      setAssignmentError(
+        currentJob.status === "PENDING"
+          ? `The Job was created, but assignment failed. ${getErrorMessage(
+              error,
+              "Unable to assign the employee.",
+            )} You can safely retry assignment.`
+          : `The Job was created, but assignment could not be confirmed. Its current status is ${currentJob.status}. Open the Job to review it.`,
+      );
+    } catch (statusError) {
+      setAssignmentError(
+        `The Job was created, but the assignment outcome could not be verified. ${getErrorMessage(
+          error,
+          "Unable to assign the employee.",
+        )} Check the Job status before retrying. ${getErrorMessage(
+          statusError,
+          "Unable to load the Job.",
+        )}`,
+      );
+    } finally {
+      assignmentInProgressRef.current = false;
+      creationInProgressRef.current = false;
+      setWorkflowBusy(false);
+    }
+  };
+
+  const handleRetryAssignment = async () => {
+    const job = createdJobRef.current;
+    const assignedUserId = createdJobEmployee?.userId._id;
+    if (
+      !job ||
+      !assignedUserId ||
+      workflowBusyRef.current ||
+      assignmentInProgressRef.current
+    ) {
+      return;
+    }
+
+    assignmentInProgressRef.current = true;
+    setWorkflowBusy(true);
+    setAssignmentError("");
+
+    try {
+      const currentJob = await getJobById(job._id);
+      const currentAssigneeId = getAssignedEmployeeUserId(currentJob);
+      if (currentAssigneeId?.toLowerCase() === assignedUserId.toLowerCase()) {
+        completeAssignment(currentJob);
+        return;
+      }
+      if (currentJob.status !== "PENDING") {
+        setAssignmentError(
+          `The Job is no longer pending assignment (current status: ${currentJob.status}). Open the Job to review it.`,
+        );
+        assignmentInProgressRef.current = false;
+        creationInProgressRef.current = false;
+        setWorkflowBusy(false);
+        return;
+      }
+
+      assignJobMutation.mutate(
+        { jobId: job._id, employeeId: assignedUserId },
+        {
+          onSuccess: completeAssignment,
+          onError: (error) =>
+            void handleAssignmentFailure(job, assignedUserId, error),
+        },
+      );
+    } catch (error) {
+      setAssignmentError(
+        `The Job was created, but its assignment status could not be checked. No assignment request was sent. ${getErrorMessage(
+          error,
+          "Unable to load the Job.",
+        )}`,
+      );
+      assignmentInProgressRef.current = false;
+      creationInProgressRef.current = false;
+      setWorkflowBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (
@@ -364,27 +585,49 @@ export default function CreateJobForm({
   ]);
 
   useEffect(() => {
+    if (!initialComplaintId || selectedComplaintId) return;
+
+    const requestedTargetType =
+      initialTargetType ??
+      (initialAtmId ? "ATM" : initialBranchId ? "BRANCH" : undefined);
+    const initialTargetId =
+      requestedTargetType === "ATM"
+        ? initialAtmId
+        : requestedTargetType === "BRANCH"
+          ? initialBranchId
+          : undefined;
+    const selectedTargetId =
+      selectedTargetType === "ATM" ? selectedATMId : selectedBranchId;
+
     if (
-      selectedTargetType !== "ATM" ||
-      !initialComplaintId ||
-      selectedComplaintId
+      !requestedTargetType ||
+      selectedTargetType !== requestedTargetType ||
+      !initialTargetId ||
+      selectedTargetId !== initialTargetId
+    ) {
+      setComplaintPrefillStatus("unavailable");
+      return;
+    }
+
+    if (
+      areComplaintsLoading ||
+      areComplaintsFetching ||
+      areComplaintsError
     ) {
       return;
     }
 
-    if (!selectedATMId || selectedATMId !== initialAtmId) {
-      if (atmPrefillStatus === "unavailable") {
-        setComplaintPrefillStatus("unavailable");
-      }
-      return;
-    }
-
-    if (areComplaintsLoading || areComplaintsError) return;
-
     const matchingComplaint = complaints.find(
       (complaint) => complaint._id === initialComplaintId,
     );
-    if (!matchingComplaint) {
+    if (
+      !matchingComplaint ||
+      !complaintMatchesTarget(
+        matchingComplaint,
+        requestedTargetType,
+        initialTargetId,
+      )
+    ) {
       setComplaintPrefillStatus("unavailable");
       return;
     }
@@ -395,18 +638,34 @@ export default function CreateJobForm({
     setComplaintPrefillStatus("applied");
   }, [
     areComplaintsError,
+    areComplaintsFetching,
     areComplaintsLoading,
-    atmPrefillStatus,
     complaints,
     initialAtmId,
+    initialBranchId,
     initialComplaintId,
+    initialTargetType,
     selectedTargetType,
     selectedATMId,
+    selectedBranchId,
     selectedComplaintId,
     setValue,
   ]);
 
   const onSubmit = async (values: CreateJobFormValues) => {
+    if (
+      workflowBusyRef.current ||
+      creationInProgressRef.current ||
+      createdJobRef.current
+    ) {
+      return;
+    }
+    if (assignEmployeeNow && !selectedEmployee) {
+      setEmployeeSelectionError("Select an eligible employee to continue.");
+      return;
+    }
+    setEmployeeSelectionError("");
+
     const sharedPayload = {
       title: values.title,
       ...(values.description ? { description: values.description } : {}),
@@ -414,22 +673,35 @@ export default function CreateJobForm({
       ...(values.acSubType ? { acSubType: values.acSubType } : {}),
       ...(values.priority ? { priority: values.priority } : {}),
     };
+    const targetId =
+      values.targetType === "ATM" ? values.atmId : values.branchId;
+    const matchingComplaint = values.complaintId
+      ? complaints.find((complaint) => complaint._id === values.complaintId)
+      : undefined;
+    if (values.complaintId && !matchingComplaint) {
+      toast.error(
+        "The selected Complaint is no longer available. Select an available Complaint or clear the selection.",
+      );
+      return;
+    }
+    if (
+      matchingComplaint &&
+      (!targetId ||
+        !complaintMatchesTarget(
+          matchingComplaint,
+          values.targetType,
+          targetId,
+        ))
+    ) {
+      toast.error("The selected Complaint does not match the Job target.");
+      return;
+    }
 
     let payload: CreateJobData;
     if (values.targetType === "ATM") {
       const matchingATM = atms.find((atm) => atm._id === values.atmId);
       if (!matchingATM) {
         toast.error("Select an available ATM before creating the Job.");
-        return;
-      }
-
-      const matchingComplaint = values.complaintId
-        ? complaints.find((complaint) => complaint._id === values.complaintId)
-        : undefined;
-      if (values.complaintId && !matchingComplaint) {
-        toast.error(
-          "The selected Complaint is no longer available. Select an available Complaint or clear the selection.",
-        );
         return;
       }
 
@@ -490,21 +762,108 @@ export default function CreateJobForm({
         ...sharedPayload,
         targetType: "BRANCH",
         branchId: verifiedBranch._id,
+        ...(matchingComplaint ? { complaintId: matchingComplaint._id } : {}),
       };
     }
 
+    const assignedEmployee = assignEmployeeNow ? selectedEmployee : undefined;
+    creationInProgressRef.current = true;
+    setWorkflowBusy(true);
     createJobMutation.mutate(payload, {
       onSuccess: (job) => {
-        toast.success(
-          `Job ${job.jobNumber || job.jobId} created successfully.`,
+        if (!assignedEmployee) {
+          creationInProgressRef.current = false;
+          setWorkflowBusy(false);
+          toast.success(
+            `Job ${job.jobNumber || job.jobId} created successfully.`,
+          );
+          onCreated();
+          return;
+        }
+
+        createdJobRef.current = job;
+        setCreatedJob(job);
+        setCreatedJobEmployee(assignedEmployee);
+        assignmentInProgressRef.current = true;
+        assignJobMutation.mutate(
+          { jobId: job._id, employeeId: assignedEmployee.userId._id },
+          {
+            onSuccess: completeAssignment,
+            onError: (error) =>
+              void handleAssignmentFailure(
+                job,
+                assignedEmployee.userId._id,
+                error,
+              ),
+          },
         );
-        onCreated();
       },
       onError: (error) => {
+        creationInProgressRef.current = false;
+        setWorkflowBusy(false);
         toast.error(getErrorMessage(error));
       },
     });
   };
+
+  if (createdJob) {
+    const jobLabel = createdJob.jobNumber || createdJob.jobId;
+    const employeeLabel = createdJobEmployee
+      ? `${getEmployeeDisplayName(createdJobEmployee)} · ${createdJobEmployee.employeeCode}`
+      : "Selected employee";
+
+    return (
+      <div className="mt-5 space-y-4">
+        <section
+          className="space-y-2 rounded-lg border border-border bg-muted/30 p-4"
+          aria-labelledby="job-assignment-result-title"
+        >
+          <h3
+            id="job-assignment-result-title"
+            className="text-sm font-semibold"
+          >
+            Employee Assignment
+          </h3>
+          <p className="text-sm font-medium">Job {jobLabel} was created.</p>
+          <p className="text-sm text-muted-foreground">
+            Employee: {employeeLabel}
+          </p>
+          {assignmentError ? (
+            <p className="text-sm text-destructive" role="alert">
+              {assignmentError}
+            </p>
+          ) : (
+            <p className="text-sm text-muted-foreground" role="status">
+              Assigning employee...
+            </p>
+          )}
+        </section>
+        <div className="flex flex-wrap justify-end gap-2 border-t pt-4">
+          <Button
+            type="button"
+            onClick={() => void handleRetryAssignment()}
+            disabled={isWorkflowBusy || !createdJobEmployee}
+          >
+            {isWorkflowBusy ? "Checking assignment..." : "Retry Assignment"}
+          </Button>
+          <Link
+            to={`/admin/jobs/${createdJob._id}`}
+            className={buttonVariants({ variant: "outline" })}
+          >
+            Open Job Details
+          </Link>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={onCancel}
+            disabled={isWorkflowBusy}
+          >
+            Close
+          </Button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <form onSubmit={handleSubmit(onSubmit)} className="mt-5 space-y-4">
@@ -529,10 +888,6 @@ export default function CreateJobForm({
                 shouldDirty: true,
                 shouldValidate: true,
               });
-              setValue("complaintId", "", {
-                shouldDirty: true,
-                shouldValidate: true,
-              });
               setValue("branchId", "", {
                 shouldDirty: true,
                 shouldValidate: true,
@@ -543,6 +898,10 @@ export default function CreateJobForm({
                 shouldValidate: true,
               });
             }
+            setValue("complaintId", "", {
+              shouldDirty: true,
+              shouldValidate: true,
+            });
             setSelectedBranchRecord(null);
             setBranchVerificationMessage("");
           }}
@@ -1161,7 +1520,6 @@ export default function CreateJobForm({
         </div>
       )}
 
-      {selectedTargetType === "ATM" && (
       <div>
         <label className="mb-2 block text-sm font-medium">
           Complaint{" "}
@@ -1177,7 +1535,7 @@ export default function CreateJobForm({
             })
           }
           disabled={
-            !selectedATMId ||
+            !selectedTargetId ||
             areComplaintsLoading ||
             areComplaintsError ||
             complaints.length === 0
@@ -1186,8 +1544,8 @@ export default function CreateJobForm({
           <SelectTrigger className="w-full">
             <SelectValue
               placeholder={
-                !selectedATMId
-                  ? "Select an ATM first"
+                !selectedTargetId
+                  ? `Select a ${selectedTargetType === "ATM" ? "ATM" : "Branch"} first`
                   : areComplaintsLoading
                     ? "Loading complaints..."
                     : complaints.length === 0
@@ -1214,7 +1572,7 @@ export default function CreateJobForm({
             {errors.complaintId.message}
           </p>
         )}
-        {areComplaintsError && selectedATMId && (
+        {areComplaintsError && selectedTargetId && (
           <div className="mt-2 flex items-center justify-between gap-3 text-sm text-destructive">
             <span>
               Could not load complaints. You can still create without one.
@@ -1234,12 +1592,11 @@ export default function CreateJobForm({
           complaintPrefillStatus === "unavailable" &&
           !selectedComplaintId && (
             <p className="mt-2 text-sm text-amber-700" role="status">
-              The requested Complaint is unavailable for this ATM. Select a
+              The requested Complaint is unavailable for this target. Select a
               Complaint manually or continue without one.
             </p>
           )}
       </div>
-      )}
 
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-4">
@@ -1297,12 +1654,144 @@ export default function CreateJobForm({
         </div>
       </div>
 
+      <section
+        className="space-y-3 rounded-lg border border-border bg-muted/30 p-4"
+        aria-labelledby="job-employee-assignment-title"
+      >
+        <div className="space-y-1">
+          <h3
+            id="job-employee-assignment-title"
+            className="text-sm font-semibold"
+          >
+            Employee Assignment
+          </h3>
+          <p className="text-sm text-muted-foreground">
+            Create this Job without an employee, or assign an active employee now.
+          </p>
+        </div>
+        <label
+          htmlFor="job-assign-employee-now"
+          className="flex items-center gap-2 text-sm font-medium"
+        >
+          <input
+            id="job-assign-employee-now"
+            type="checkbox"
+            checked={assignEmployeeNow}
+            onChange={(event) => {
+              setAssignEmployeeNow(event.target.checked);
+              setEmployeeSelectionError("");
+            }}
+            disabled={isWorkflowBusy}
+            className="size-4 rounded border-input"
+          />
+          Assign employee now
+        </label>
+
+        {assignEmployeeNow && (
+          <div className="space-y-2">
+            <label
+              htmlFor="job-assignment-employee"
+              className="block text-sm font-medium"
+            >
+              Employee
+            </label>
+            <Select
+              value={employeeId || null}
+              onValueChange={(value) => {
+                setEmployeeId(value ?? "");
+                setEmployeeSelectionError("");
+              }}
+              disabled={
+                isEmployeesLoading ||
+                isEmployeesError ||
+                eligibleEmployees.length === 0 ||
+                isWorkflowBusy
+              }
+            >
+              <SelectTrigger
+                id="job-assignment-employee"
+                aria-label="Employee"
+                aria-required="true"
+                aria-invalid={Boolean(employeeSelectionError)}
+                className="w-full"
+              >
+                <SelectValue
+                  placeholder={
+                    isEmployeesLoading
+                      ? "Loading employees..."
+                      : isEmployeesError
+                        ? "Employee list unavailable"
+                        : eligibleEmployees.length === 0
+                          ? "No active eligible employees"
+                          : "Select an employee"
+                  }
+                >
+                  {selectedEmployee
+                    ? `${getEmployeeDisplayName(selectedEmployee)} · ${selectedEmployee.employeeCode}`
+                    : undefined}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {eligibleEmployees.map((employee) => (
+                  <SelectItem
+                    key={employee._id}
+                    value={employee.userId._id}
+                  >
+                    <span className="font-medium">
+                      {getEmployeeDisplayName(employee)}
+                    </span>
+                    <span className="text-muted-foreground">
+                      {employee.employeeCode}
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {employeeSelectionError && (
+              <p className="text-sm text-destructive" role="alert">
+                {employeeSelectionError}
+              </p>
+            )}
+            {isEmployeesLoading && (
+              <p className="text-sm text-muted-foreground" role="status">
+                Loading active employees...
+              </p>
+            )}
+            {isEmployeesError && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-destructive">
+                <span>Could not load eligible employees.</span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void refetchEmployees()}
+                  disabled={isEmployeesFetching}
+                >
+                  {isEmployeesFetching ? "Retrying..." : "Retry"}
+                </Button>
+              </div>
+            )}
+            {!isEmployeesLoading &&
+              !isEmployeesError &&
+              eligibleEmployees.length === 0 && (
+                <p className="text-sm text-muted-foreground" role="status">
+                  No active eligible employees are available.
+                </p>
+              )}
+          </div>
+        )}
+      </section>
+
       <div className="flex justify-end gap-2 border-t pt-4">
         <Button
           type="button"
           variant="outline"
           onClick={onCancel}
-          disabled={createJobMutation.isPending}
+          disabled={
+            createJobMutation.isPending ||
+            assignJobMutation.isPending ||
+            isWorkflowBusy
+          }
         >
           Cancel
         </Button>
@@ -1310,7 +1799,11 @@ export default function CreateJobForm({
           type="submit"
           disabled={
             createJobMutation.isPending ||
+            assignJobMutation.isPending ||
+            isWorkflowBusy ||
             isVerifyingBranch ||
+            (Boolean(initialComplaintId) &&
+              complaintPrefillStatus === "pending") ||
             (selectedTargetType === "ATM" &&
               (isAtmsLoading || isAtmsError || filteredATMs.length === 0)) ||
             (selectedTargetType === "BRANCH" &&

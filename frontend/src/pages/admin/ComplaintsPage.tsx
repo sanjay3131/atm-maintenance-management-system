@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight, Plus, Search } from "lucide-react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { toast } from "sonner";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import {
@@ -14,11 +15,13 @@ import CreateComplaintDialog from "@/features/complaints/components/CreateCompla
 import { useCustomers } from "@/features/customers/hooks/useCustomers";
 import { useATMs } from "@/features/atms/hooks/useATMs";
 import { getATMDisplayId } from "@/features/atms/atmDisplay.utils";
+import { useBranches } from "@/features/branches/hooks/useBranches";
 import {
   ComplaintPriorityBadge,
   ComplaintStatusBadge,
 } from "@/features/complaints/components/ComplaintBadges";
 import { useAdminComplaints } from "@/features/complaints/hooks/useAdminComplaints";
+import { getComplaintCreateJobContext } from "@/features/complaints/utils/complaintJob.utils";
 import type {
   Complaint,
   ComplaintPriority,
@@ -84,8 +87,48 @@ function getATMLabel(atm: Complaint["atmId"]) {
   return getATMDisplayId(atm) || atm.locationName || "ATM details unavailable";
 }
 
-function getCustomerLabel(customer: Complaint["customerId"]) {
-  if (!customer) return "No customer linked";
+function getComplaintTargetType(
+  complaint: Complaint,
+): "ATM" | "BRANCH" | undefined {
+  if (complaint.targetType) return complaint.targetType;
+  if (complaint.atmId) return "ATM";
+  if (complaint.branchId || complaint.branchSnapshot) return "BRANCH";
+  return undefined;
+}
+
+function getBranchLabel(complaint: Complaint) {
+  const branch =
+    complaint.branchId && typeof complaint.branchId === "object"
+      ? complaint.branchId
+      : undefined;
+  const branchCode =
+    complaint.branchSnapshot?.branchCode || branch?.branchCode;
+  const branchName =
+    complaint.branchSnapshot?.branchName || branch?.branchName;
+  return (
+    [branchCode, branchName].filter(Boolean).join(" — ") ||
+    "Branch details unavailable"
+  );
+}
+
+function getTargetLabel(complaint: Complaint) {
+  const targetType = getComplaintTargetType(complaint);
+  if (targetType === "ATM") {
+    return { type: "ATM", details: getATMLabel(complaint.atmId) };
+  }
+  if (targetType === "BRANCH") {
+    return { type: "Branch", details: getBranchLabel(complaint) };
+  }
+  return { type: "Target unavailable", details: "Target details unavailable" };
+}
+
+function getCustomerLabel(
+  customer: Complaint["customerId"],
+  targetType: "ATM" | "BRANCH" | undefined,
+) {
+  if (!customer) {
+    return targetType === "BRANCH" ? "Not required" : "No customer linked";
+  }
   if (typeof customer !== "object") return "Customer details unavailable";
   return customer.customerName
     ? customer.customerName
@@ -121,6 +164,7 @@ function StatCard({ label, value }: { label: string; value?: number }) {
 
 export default function ComplaintsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
   const requestedPriority = searchParams.get("priority");
   const initialPriority = COMPLAINT_PRIORITIES.find(
     (value) => value === requestedPriority,
@@ -132,8 +176,14 @@ export default function ComplaintsPage() {
   const [priority, setPriority] = useState<ComplaintPriority | typeof ALL>(
     initialPriority ?? ALL,
   );
+  const [targetType, setTargetType] = useState<"ATM" | "BRANCH" | typeof ALL>(
+    ALL,
+  );
+  const [branchSearch, setBranchSearch] = useState("");
+  const [debouncedBranchSearch, setDebouncedBranchSearch] = useState("");
   const [customerId, setCustomerId] = useState(ALL);
   const [atmId, setAtmId] = useState(ALL);
+  const [branchId, setBranchId] = useState(ALL);
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
   const [page, setPage] = useState(1);
@@ -145,6 +195,13 @@ export default function ComplaintsPage() {
     }, 300);
     return () => window.clearTimeout(timeout);
   }, [search]);
+
+  useEffect(() => {
+    const timeout = window.setTimeout(() => {
+      setDebouncedBranchSearch(branchSearch.trim());
+    }, 300);
+    return () => window.clearTimeout(timeout);
+  }, [branchSearch]);
 
   const {
     data,
@@ -158,8 +215,10 @@ export default function ComplaintsPage() {
     ...(debouncedSearch ? { search: debouncedSearch } : {}),
     ...(status !== ALL ? { status } : {}),
     ...(priority !== ALL ? { priority } : {}),
+    ...(targetType !== ALL ? { targetType } : {}),
     ...(customerId !== ALL ? { customerId } : {}),
-    ...(atmId !== ALL ? { atmId } : {}),
+    ...(targetType === "ATM" && atmId !== ALL ? { atmId } : {}),
+    ...(targetType === "BRANCH" && branchId !== ALL ? { branchId } : {}),
     ...(fromDate
       ? { fromDate: getDateBoundary(fromDate, false) }
       : {}),
@@ -175,14 +234,27 @@ export default function ComplaintsPage() {
     isLoading: isLoadingATMs,
     isError: isATMsError,
   } = useATMs();
+  const {
+    data: branchesData,
+    isLoading: isLoadingBranches,
+    isError: isBranchesError,
+  } = useBranches(
+    {
+      search: debouncedBranchSearch || undefined,
+      page: 1,
+      limit: 100,
+    },
+    { enabled: targetType === "BRANCH" },
+  );
+  const branches = branchesData?.branches ?? [];
 
   const complaints = data?.complaints ?? [];
   const hasActiveFilters =
     Boolean(search.trim()) ||
     status !== ALL ||
     priority !== ALL ||
+    targetType !== ALL ||
     customerId !== ALL ||
-    atmId !== ALL ||
     Boolean(fromDate) ||
     Boolean(toDate);
 
@@ -191,25 +263,48 @@ export default function ComplaintsPage() {
     setDebouncedSearch("");
     setStatus(ALL);
     setPriority(ALL);
+    setTargetType(ALL);
+    setBranchSearch("");
+    setDebouncedBranchSearch("");
     setCustomerId(ALL);
     setAtmId(ALL);
+    setBranchId(ALL);
     setFromDate("");
     setToDate("");
     setSearchParams({}, { replace: true });
     setPage(1);
   };
-  const handleComplaintCreated = () => {
+  const handlePostComplaintCreationChoice = (
+    complaint: Complaint,
+    choice: "now" | "later",
+  ) => {
     setIsCreateDialogOpen(false);
     setSearch("");
     setDebouncedSearch("");
     setStatus(ALL);
     setPriority(ALL);
+    setTargetType(ALL);
+    setBranchSearch("");
+    setDebouncedBranchSearch("");
     setCustomerId(ALL);
     setAtmId(ALL);
+    setBranchId(ALL);
     setFromDate("");
     setToDate("");
     setSearchParams({}, { replace: true });
     setPage(1);
+
+    if (choice === "now") {
+      const createJobContext = getComplaintCreateJobContext(complaint);
+      if (!createJobContext) {
+        toast.error(
+          "The complaint was saved, but its target details are unavailable. You can create a Job later from complaint details.",
+        );
+        return;
+      }
+
+      navigate("/admin/jobs", { state: { createJobContext } });
+    }
   };
 
   if (isLoading && !data) {
@@ -261,7 +356,7 @@ export default function ComplaintsPage() {
           <div>
             <h1 className="text-2xl font-bold">Complaints</h1>
             <p className="mt-2 text-sm text-muted-foreground">
-              Review and track reported ATM complaints.
+              Review and track ATM and Branch complaints.
             </p>
           </div>
           <Button
@@ -277,7 +372,7 @@ export default function ComplaintsPage() {
       <CreateComplaintDialog
         open={isCreateDialogOpen}
         onOpenChange={setIsCreateDialogOpen}
-        onCreated={handleComplaintCreated}
+        onPostCreationChoice={handlePostComplaintCreationChoice}
       />
 
       <section aria-label="Complaint statistics">
@@ -332,7 +427,7 @@ export default function ComplaintsPage() {
                   setSearch(event.target.value);
                   setPage(1);
                 }}
-                placeholder="Complaint number, title, reporter, or ATM ID"
+                placeholder="Complaint number, title, reporter, ATM ID/client ID, or Branch code/name"
                 className="h-9 w-full rounded-lg border border-input bg-transparent pl-9 pr-3 text-sm outline-none transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
               />
             </div>
@@ -446,52 +541,159 @@ export default function ComplaintsPage() {
           </div>
 
           <div>
-            <label className="mb-2 block text-sm font-medium">ATM</label>
+            <label className="mb-2 block text-sm font-medium">
+              Target type
+            </label>
             <Select
-              value={atmId}
+              value={targetType}
               items={[
-                { value: ALL, label: "All ATMs" },
-                ...atms.map((atm) => ({
-                  value: atm._id,
-                  label:
-                    [getATMDisplayId(atm), atm.locationName]
-                      .filter(Boolean)
-                      .join(" — ") || "ATM details unavailable",
-                })),
+                { value: ALL, label: "All targets" },
+                { value: "ATM", label: "ATM" },
+                { value: "BRANCH", label: "Branch" },
               ]}
               onValueChange={(value) => {
-                setAtmId(value ?? ALL);
+                setTargetType((value as "ATM" | "BRANCH" | typeof ALL) ?? ALL);
+                setBranchSearch("");
+                setDebouncedBranchSearch("");
+                setAtmId(ALL);
+                setBranchId(ALL);
                 setPage(1);
               }}
-              disabled={isLoadingATMs || isATMsError}
             >
               <SelectTrigger className="w-full">
-                <SelectValue
-                  placeholder={
-                    isLoadingATMs
-                      ? "Loading ATMs..."
-                      : isATMsError
-                        ? "ATM list unavailable"
-                        : "All ATMs"
-                  }
-                />
+                <SelectValue placeholder="All targets" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value={ALL}>All ATMs</SelectItem>
-                {atms.map((atm) => (
-                  <SelectItem key={atm._id} value={atm._id}>
-                    {getATMDisplayId(atm)}
-                    {atm.locationName ? ` — ${atm.locationName}` : ""}
-                  </SelectItem>
-                ))}
+                <SelectItem value={ALL}>All targets</SelectItem>
+                <SelectItem value="ATM">ATM</SelectItem>
+                <SelectItem value="BRANCH">Branch</SelectItem>
               </SelectContent>
             </Select>
-            {isATMsError && (
-              <p className="mt-1 text-xs text-destructive">
-                ATM filter options could not be loaded.
-              </p>
-            )}
           </div>
+
+          {targetType === "ATM" && (
+            <div>
+              <label className="mb-2 block text-sm font-medium">ATM</label>
+              <Select
+                value={atmId}
+                items={[
+                  { value: ALL, label: "All ATMs" },
+                  ...atms.map((atm) => ({
+                    value: atm._id,
+                    label:
+                      [getATMDisplayId(atm), atm.locationName]
+                        .filter(Boolean)
+                        .join(" — ") || "ATM details unavailable",
+                  })),
+                ]}
+                onValueChange={(value) => {
+                  setAtmId(value ?? ALL);
+                  setPage(1);
+                }}
+                disabled={isLoadingATMs || isATMsError}
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue
+                    placeholder={
+                      isLoadingATMs
+                        ? "Loading ATMs..."
+                        : isATMsError
+                          ? "ATM list unavailable"
+                          : "All ATMs"
+                    }
+                  />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={ALL}>All ATMs</SelectItem>
+                  {atms.map((atm) => (
+                    <SelectItem key={atm._id} value={atm._id}>
+                      {getATMDisplayId(atm)}
+                      {atm.locationName ? ` — ${atm.locationName}` : ""}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {isATMsError && (
+                <p className="mt-1 text-xs text-destructive">
+                  ATM filter options could not be loaded.
+                </p>
+              )}
+            </div>
+          )}
+
+          {targetType === "BRANCH" && (
+            <div>
+              <label
+                htmlFor="complaint-branch-search"
+                className="mb-2 block text-sm font-medium"
+              >
+                Search branches
+              </label>
+              <input
+                id="complaint-branch-search"
+                type="search"
+                value={branchSearch}
+                onChange={(event) => {
+                  setBranchSearch(event.target.value);
+                  setBranchId(ALL);
+                  setPage(1);
+                }}
+                placeholder="Branch code or name"
+                className="mb-3 h-9 w-full rounded-lg border border-input bg-transparent px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+              />
+              <label className="mb-2 block text-sm font-medium">Branch</label>
+              <Select
+                value={branchId}
+                items={[
+                  { value: ALL, label: "All branches" },
+                  ...branches.map((branch) => ({
+                    value: branch._id,
+                    label: [branch.branchCode, branch.branchName]
+                      .filter(Boolean)
+                      .join(" — "),
+                  })),
+                ]}
+                onValueChange={(value) => {
+                  setBranchId(value ?? ALL);
+                  setPage(1);
+                }}
+                disabled={isLoadingBranches || isBranchesError}
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue
+                    placeholder={
+                      isLoadingBranches
+                        ? "Loading branches..."
+                        : isBranchesError
+                          ? "Branch list unavailable"
+                          : "All branches"
+                    }
+                  />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={ALL}>All branches</SelectItem>
+                  {branches.map((branch) => (
+                    <SelectItem key={branch._id} value={branch._id}>
+                      {branch.branchCode} — {branch.branchName}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {isBranchesError && (
+                <p className="mt-1 text-xs text-destructive">
+                  Branch filter options could not be loaded.
+                </p>
+              )}
+              {!isLoadingBranches &&
+                !isBranchesError &&
+                debouncedBranchSearch &&
+                branches.length === 0 && (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    No branches match that search.
+                  </p>
+                )}
+            </div>
+          )}
 
           <div>
             <label
@@ -595,7 +797,7 @@ export default function ComplaintsPage() {
                     <th className="px-4 py-3 text-left font-medium">
                       Customer
                     </th>
-                    <th className="px-4 py-3 text-left font-medium">ATM</th>
+                    <th className="px-4 py-3 text-left font-medium">Target</th>
                     <th className="px-4 py-3 text-left font-medium">
                       Priority
                     </th>
@@ -609,57 +811,66 @@ export default function ComplaintsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {complaints.map((complaint) => (
-                    <tr
-                      key={complaint._id}
-                      className="border-b last:border-0"
-                    >
-                      <td className="min-w-56 px-4 py-3">
-                        <p className="font-medium">
-                          {complaint.complaintNumber}
-                        </p>
-                        <p className="mt-1 text-muted-foreground">
-                          {complaint.title}
-                        </p>
-                      </td>
-                      <td className="px-4 py-3">
-                        {getCustomerLabel(complaint.customerId)}
-                      </td>
-                      <td className="px-4 py-3">
-                        {getATMLabel(complaint.atmId)}
-                      </td>
-                      <td className="px-4 py-3">
-                        {complaint.priority ? (
-                          <ComplaintPriorityBadge
-                            priority={complaint.priority}
-                          />
-                        ) : (
-                          "—"
-                        )}
-                      </td>
-                      <td className="px-4 py-3">
-                        {complaint.status ? (
-                          <ComplaintStatusBadge status={complaint.status} />
-                        ) : (
-                          "—"
-                        )}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3">
-                        {formatDate(complaint.reportedAt)}
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <Link
-                          to={`/admin/complaints/${complaint._id}`}
-                          className={buttonVariants({
-                            variant: "outline",
-                            size: "sm",
-                          })}
-                        >
+                  {complaints.map((complaint) => {
+                    const target = getTargetLabel(complaint);
+                    return (
+                      <tr
+                        key={complaint._id}
+                        className="border-b last:border-0"
+                      >
+                        <td className="min-w-56 px-4 py-3">
+                          <p className="font-medium">
+                            {complaint.complaintNumber}
+                          </p>
+                          <p className="mt-1 text-muted-foreground">
+                            {complaint.title}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3">
+                          {getCustomerLabel(
+                            complaint.customerId,
+                            getComplaintTargetType(complaint),
+                          )}
+                        </td>
+                        <td className="px-4 py-3">
+                          <p className="font-medium">{target.type}</p>
+                          <p className="mt-1 text-muted-foreground">
+                            {target.details}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3">
+                          {complaint.priority ? (
+                            <ComplaintPriorityBadge
+                              priority={complaint.priority}
+                            />
+                          ) : (
+                            "—"
+                          )}
+                        </td>
+                        <td className="px-4 py-3">
+                          {complaint.status ? (
+                            <ComplaintStatusBadge status={complaint.status} />
+                          ) : (
+                            "—"
+                          )}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3">
+                          {formatDate(complaint.reportedAt)}
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          <Link
+                            to={`/admin/complaints/${complaint._id}`}
+                            className={buttonVariants({
+                              variant: "outline",
+                              size: "sm",
+                            })}
+                          >
                             View
-                        </Link>
-                      </td>
-                    </tr>
-                  ))}
+                          </Link>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

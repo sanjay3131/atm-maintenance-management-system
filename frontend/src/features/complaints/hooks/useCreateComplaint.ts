@@ -12,9 +12,14 @@ export const useCreateComplaint = () => {
   return useMutation<Complaint, Error, CreateComplaintData>({
     mutationFn: createComplaint,
     onSuccess: async () => {
-      await queryClient.invalidateQueries({
-        queryKey: ADMIN_COMPLAINTS_QUERY_KEY,
-      });
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: ADMIN_COMPLAINTS_QUERY_KEY,
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["job-create-complaints"],
+        }),
+      ]);
     },
   });
 };

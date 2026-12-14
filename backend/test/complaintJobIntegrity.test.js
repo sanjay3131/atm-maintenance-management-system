@@ -14,6 +14,8 @@ import {
 
 const atmA = "64b000000000000000000001";
 const atmB = "64b000000000000000000002";
+const branchA = "64b000000000000000000003";
+const branchB = "64b000000000000000000004";
 const complaintA = "64b000000000000000000011";
 const complaintB = "64b000000000000000000012";
 const jobA = "64b000000000000000000021";
@@ -142,7 +144,7 @@ const job = (id, overrides = {}) => ({
   ...overrides,
 });
 
-test("links both sides and safely repeats the same link", async () => {
+test("links legacy ATM Complaint and Job records and safely repeats the same link", async () => {
   await withHarness(
     { complaints: [complaint(complaintA)], jobs: [job(jobA)] },
     async (state) => {
@@ -248,6 +250,92 @@ test("rejects ATM mismatch without modifying either side", async () => {
   );
 });
 
+test("links a Branch Complaint to a Branch Job with the same Branch", async () => {
+  await withHarness(
+    {
+      complaints: [
+        complaint(complaintA, {
+          targetType: "BRANCH",
+          atmId: undefined,
+          branchId: branchA,
+        }),
+      ],
+      jobs: [
+        job(jobA, {
+          targetType: "BRANCH",
+          atmId: undefined,
+          branchId: branchA,
+        }),
+      ],
+    },
+    async (state) => {
+      await linkComplaintAndJob({
+        complaintId: complaintA,
+        jobId: jobA,
+        updatedBy: "admin",
+      });
+
+      assert.equal(state.complaints.get(complaintA).jobId, jobA);
+      assert.equal(state.jobs.get(jobA).complaintId, complaintA);
+      assert.equal(state.complaints.get(complaintA).status, "ASSIGNED");
+    },
+  );
+});
+
+test("rejects different Branches and cross-target Complaint-to-Job links", async () => {
+  const cases = [
+    {
+      complaintTarget: {
+        targetType: "BRANCH",
+        atmId: undefined,
+        branchId: branchA,
+      },
+      jobTarget: {
+        targetType: "BRANCH",
+        atmId: undefined,
+        branchId: branchB,
+      },
+    },
+    {
+      complaintTarget: { atmId: atmA },
+      jobTarget: {
+        targetType: "BRANCH",
+        atmId: undefined,
+        branchId: branchA,
+      },
+    },
+    {
+      complaintTarget: {
+        targetType: "BRANCH",
+        atmId: undefined,
+        branchId: branchA,
+      },
+      jobTarget: { atmId: atmA },
+    },
+  ];
+
+  for (const { complaintTarget, jobTarget } of cases) {
+    await withHarness(
+      {
+        complaints: [complaint(complaintA, complaintTarget)],
+        jobs: [job(jobA, jobTarget)],
+      },
+      async (state) => {
+        await assert.rejects(
+          linkComplaintAndJob({
+            complaintId: complaintA,
+            jobId: jobA,
+            updatedBy: "admin",
+          }),
+          { statusCode: 400 },
+        );
+        assert.equal(state.complaints.get(complaintA).jobId, undefined);
+        assert.equal(state.jobs.get(jobA).complaintId, undefined);
+      },
+    );
+  }
+});
+
 test("rejects missing and soft-deleted Complaints and Jobs", async () => {
   await withHarness(
     {
@@ -307,6 +395,107 @@ test("creates a Job with an active same-ATM Complaint and synchronizes both side
       assert.equal(state.jobs.get(createdJobId).complaintId, complaintA);
     },
   );
+});
+
+test("creates a Branch Job for a matching Branch Complaint", async () => {
+  await withHarness(
+    {
+      complaints: [
+        complaint(complaintA, {
+          targetType: "BRANCH",
+          atmId: undefined,
+          branchId: branchA,
+        }),
+      ],
+    },
+    async (state) => {
+      const created = await createJobWithComplaint({
+        jobData: {
+          title: "Branch repair",
+          targetType: "BRANCH",
+          branchId: branchA,
+          complaintId: complaintA,
+        },
+        updatedBy: "admin",
+      });
+
+      assert.equal(created._id, createdJobId);
+      assert.equal(state.complaints.get(complaintA).jobId, createdJobId);
+      assert.equal(state.jobs.get(createdJobId).complaintId, complaintA);
+      assert.equal(state.complaints.get(complaintA).status, "ASSIGNED");
+    },
+  );
+});
+
+test("does not create a Branch Job when the Branch Complaint target differs", async () => {
+  await withHarness(
+    {
+      complaints: [
+        complaint(complaintA, {
+          targetType: "BRANCH",
+          atmId: undefined,
+          branchId: branchA,
+        }),
+      ],
+    },
+    async (state) => {
+      await assert.rejects(
+        createJobWithComplaint({
+          jobData: {
+            title: "Branch repair",
+            targetType: "BRANCH",
+            branchId: branchB,
+            complaintId: complaintA,
+          },
+          updatedBy: "admin",
+        }),
+        { statusCode: 400 },
+      );
+      assert.equal(state.jobs.has(createdJobId), false);
+      assert.equal(state.complaints.get(complaintA).jobId, undefined);
+    },
+  );
+});
+
+test("does not create a Job when the Complaint and Job target types differ", async () => {
+  const cases = [
+    {
+      complaintTarget: { atmId: atmA },
+      jobTarget: {
+        targetType: "BRANCH",
+        branchId: branchA,
+      },
+    },
+    {
+      complaintTarget: {
+        targetType: "BRANCH",
+        atmId: undefined,
+        branchId: branchA,
+      },
+      jobTarget: { targetType: "ATM", atmId: atmA },
+    },
+  ];
+
+  for (const { complaintTarget, jobTarget } of cases) {
+    await withHarness(
+      { complaints: [complaint(complaintA, complaintTarget)] },
+      async (state) => {
+        await assert.rejects(
+          createJobWithComplaint({
+            jobData: {
+              title: "Mismatched target work",
+              complaintId: complaintA,
+              ...jobTarget,
+            },
+            updatedBy: "admin",
+          }),
+          { statusCode: 400 },
+        );
+        assert.equal(state.jobs.has(createdJobId), false);
+        assert.equal(state.complaints.get(complaintA).jobId, undefined);
+      },
+    );
+  }
 });
 
 test("does not create a Job for a missing, deleted, mismatched, or already linked Complaint", async () => {
@@ -488,6 +677,37 @@ test("failed Complaint write rolls back Job creation and its relationship", asyn
   );
 });
 
+test("failed Branch Complaint write rolls back Branch Job creation", async () => {
+  await withHarness(
+    {
+      complaints: [
+        complaint(complaintA, {
+          targetType: "BRANCH",
+          atmId: undefined,
+          branchId: branchA,
+        }),
+      ],
+    },
+    async (state) => {
+      state.failSave = "complaint";
+      await assert.rejects(
+        createJobWithComplaint({
+          jobData: {
+            title: "Branch repair",
+            targetType: "BRANCH",
+            branchId: branchA,
+            complaintId: complaintA,
+          },
+          updatedBy: "admin",
+        }),
+        /complaint write failed/,
+      );
+      assert.equal(state.jobs.has(createdJobId), false);
+      assert.equal(state.complaints.get(complaintA).jobId, undefined);
+    },
+  );
+});
+
 test("closing an approved Job closes its linked Complaint and preserves both references", async () => {
   await withHarness(
     {
@@ -510,6 +730,66 @@ test("closing an approved Job closes its linked Complaint and preserves both ref
       assert.equal(closedComplaint.updatedBy, closedBy);
       assert.equal(state.jobs.get(jobA).complaintId, complaintA);
       assert.equal(closedComplaint.jobId, jobA);
+    },
+  );
+});
+
+test("closing a Branch Job requires the matching Branch Complaint", async () => {
+  await withHarness(
+    {
+      complaints: [
+        complaint(complaintA, {
+          targetType: "BRANCH",
+          atmId: undefined,
+          branchId: branchA,
+          jobId: jobA,
+          status: "IN_PROGRESS",
+        }),
+      ],
+      jobs: [
+        job(jobA, {
+          targetType: "BRANCH",
+          atmId: undefined,
+          branchId: branchA,
+          complaintId: complaintA,
+          status: "APPROVED",
+        }),
+      ],
+    },
+    async (state) => {
+      await closeJobAndComplaint({ jobId: jobA, closedBy: "admin" });
+      assert.equal(state.jobs.get(jobA).status, "CLOSED");
+      assert.equal(state.complaints.get(complaintA).status, "CLOSED");
+    },
+  );
+
+  await withHarness(
+    {
+      complaints: [
+        complaint(complaintA, {
+          targetType: "BRANCH",
+          atmId: undefined,
+          branchId: branchA,
+          jobId: jobA,
+        }),
+      ],
+      jobs: [
+        job(jobA, {
+          targetType: "BRANCH",
+          atmId: undefined,
+          branchId: branchB,
+          complaintId: complaintA,
+          status: "APPROVED",
+        }),
+      ],
+    },
+    async (state) => {
+      await assert.rejects(
+        closeJobAndComplaint({ jobId: jobA, closedBy: "admin" }),
+        { statusCode: 400 },
+      );
+      assert.equal(state.jobs.get(jobA).status, "APPROVED");
+      assert.equal(state.complaints.get(complaintA).status, "OPEN");
     },
   );
 });

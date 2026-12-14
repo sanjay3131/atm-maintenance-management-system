@@ -11,8 +11,10 @@ import {
 import { useComplaint } from "@/features/complaints/hooks/useComplaint";
 import { useJob } from "@/features/jobs/hooks/useJob";
 import { getATMDisplayId } from "@/features/atms/atmDisplay.utils";
-import type { JobUser } from "@/features/jobs/types/job.types";
+import { getComplaintCreateJobContext } from "@/features/complaints/utils/complaintJob.utils";
+import type { Job, JobUser } from "@/features/jobs/types/job.types";
 import type {
+  Complaint,
   ComplaintUser,
 } from "@/features/complaints/types/complaint.types";
 
@@ -51,6 +53,38 @@ function getUserLabel(value: ComplaintUser | string | null | undefined) {
 
 function getId(value: { _id?: string } | string | null | undefined) {
   return typeof value === "string" ? value : value?._id;
+}
+
+function getBranchDisplayLabel(
+  branchValue: Complaint["branchId"] | Job["branchId"],
+  snapshot: Complaint["branchSnapshot"] | Job["branchSnapshot"],
+) {
+  const branch = getPopulated(branchValue);
+  return (
+    [snapshot?.branchCode || branch?.branchCode, snapshot?.branchName || branch?.branchName]
+      .filter(Boolean)
+      .join(" — ") || NOT_AVAILABLE
+  );
+}
+
+function getLinkedJobTargetLabel(job: Job) {
+  const targetType =
+    job.targetType ??
+    (getId(job.branchId) || job.branchSnapshot
+      ? "BRANCH"
+      : getId(job.atmId)
+        ? "ATM"
+        : undefined);
+
+  if (targetType === "BRANCH") {
+    return `Branch Job · ${getBranchDisplayLabel(job.branchId, job.branchSnapshot)}`;
+  }
+  if (targetType === "ATM") {
+    const atm = getPopulated(job.atmId);
+    const atmLabel = getATMDisplayId(atm) || atm?.locationName;
+    return `ATM Job · ${formatValue(atmLabel)}`;
+  }
+  return NOT_AVAILABLE;
 }
 
 function getEmployeeLabel(value?: JobUser | string | null) {
@@ -170,12 +204,42 @@ export default function ComplaintDetailsPage() {
   }
 
   const atm = getPopulated(complaint.atmId);
+  const branch = getPopulated(complaint.branchId);
   const customer = getPopulated(complaint.customerId);
   const resolvedBy = getPopulated(complaint.resolvedBy);
   const closedBy = getPopulated(complaint.closedBy);
   const hasJobReference =
     complaint.jobId !== null && complaint.jobId !== undefined;
   const complaintAtmId = getId(complaint.atmId);
+  const complaintBranchId = getId(complaint.branchId);
+  const complaintTargetType =
+    complaint.targetType ??
+    (complaintAtmId ? "ATM" : complaintBranchId ? "BRANCH" : undefined);
+  const complaintTargetId =
+    complaintTargetType === "BRANCH" ? complaintBranchId : complaintAtmId;
+  const branchSnapshot = complaint.branchSnapshot;
+  const branchCode = branchSnapshot?.branchCode || branch?.branchCode;
+  const branchName = branchSnapshot?.branchName || branch?.branchName;
+  const branchAddress = branchSnapshot?.address || branch?.address;
+  const branchCity = branchSnapshot?.city || branch?.city;
+  const branchBankName =
+    branchSnapshot?.bankName ||
+    (typeof branch?.bankId === "object" ? branch.bankId?.bankName : undefined);
+  const linkedJobTargetType =
+    linkedJob?.targetType ??
+    (getId(linkedJob?.atmId)
+      ? "ATM"
+      : getId(linkedJob?.branchId)
+        ? "BRANCH"
+        : undefined);
+  const linkedJobTargetId =
+    linkedJobTargetType === "BRANCH"
+      ? getId(linkedJob?.branchId)
+      : getId(linkedJob?.atmId);
+  const linkedJobHasOppositeTarget =
+    complaintTargetType === "BRANCH"
+      ? Boolean(getId(linkedJob?.atmId))
+      : Boolean(getId(linkedJob?.branchId));
   const jobLifecycleMismatch =
     (complaint.status === "CLOSED" && linkedJob?.status !== "CLOSED") ||
     (complaint.status === "IN_PROGRESS" &&
@@ -188,7 +252,9 @@ export default function ComplaintDetailsPage() {
     linkedJob !== undefined &&
     (linkedJob._id !== linkedJobId ||
       getId(linkedJob.complaintId) !== complaint._id ||
-      getId(linkedJob.atmId) !== complaintAtmId ||
+      linkedJobTargetType !== complaintTargetType ||
+      linkedJobTargetId !== complaintTargetId ||
+      linkedJobHasOppositeTarget ||
       jobLifecycleMismatch);
   const jobRelationshipInvalid =
     hasJobReference &&
@@ -201,7 +267,9 @@ export default function ComplaintDetailsPage() {
   );
   const jobLinkHistory = complaint.jobLinkHistory ?? [];
   const canCreateLinkedJob =
-    complaint.status === "OPEN" && !hasJobReference && Boolean(complaintAtmId);
+    complaint.status === "OPEN" &&
+    !hasJobReference &&
+    Boolean(complaintTargetType && complaintTargetId);
 
   return (
     <div className="space-y-6 p-4 sm:p-6">
@@ -264,12 +332,8 @@ export default function ComplaintDetailsPage() {
               <Link
                 to="/admin/jobs"
                 state={{
-                  createJobContext: {
-                    atmId: complaintAtmId,
-                    complaintId: complaint._id,
-                    title: complaint.title ?? "",
-                    description: complaint.description ?? "",
-                  },
+                  createJobContext:
+                    getComplaintCreateJobContext(complaint),
                 }}
                 className={buttonVariants({ variant: "default" })}
               >
@@ -281,9 +345,9 @@ export default function ComplaintDetailsPage() {
 
           {complaint.status === "OPEN" &&
             !hasJobReference &&
-            !complaintAtmId && (
+            !complaintTargetId && (
               <p className="text-sm text-destructive" role="alert">
-                This complaint has no available ATM link. A Job cannot be
+                This complaint has no available target link. A Job cannot be
                 prefilled for it.
               </p>
             )}
@@ -383,8 +447,10 @@ export default function ComplaintDetailsPage() {
               />
               <DetailRow label="Title" value={formatValue(complaint.title)} />
               <DetailRow
-                label="Description"
-                value={formatValue(complaint.description)}
+                label="Nature of Work"
+                value={formatValue(
+                  complaint.natureOfWork ?? complaint.description,
+                )}
               />
               <DetailRow
                 label="Status"
@@ -485,6 +551,32 @@ export default function ComplaintDetailsPage() {
 
         <Card>
           <CardHeader>
+            <CardTitle>Contact &amp; Billing</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <dl>
+              <DetailRow
+                label="Complaint Raising Person Phone"
+                value={formatValue(complaint.complaintRaisingPersonPhone)}
+              />
+              <DetailRow
+                label="Who to Bill"
+                value={formatValue(complaint.whoToBill)}
+              />
+              <DetailRow
+                label="Follow-up Contact Number"
+                value={formatValue(complaint.followUpContactNumber)}
+              />
+              <DetailRow
+                label="Complaint contact/site address"
+                value={formatValue(complaint.address)}
+              />
+            </dl>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
             <CardTitle>Customer</CardTitle>
           </CardHeader>
           <CardContent>
@@ -497,36 +589,85 @@ export default function ComplaintDetailsPage() {
           </CardContent>
         </Card>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>ATM</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <dl>
-              <DetailRow
-                label="ATM ID"
-                value={formatValue(getATMDisplayId(atm))}
-              />
-              <DetailRow
-                label="Location"
-                value={formatValue(atm?.locationName)}
-              />
-              <DetailRow label="Address" value={formatValue(atm?.address)} />
-              <DetailRow
-                label="Installation type"
-                value={formatLabel(atm?.installationType)}
-              />
-            </dl>
-          </CardContent>
-        </Card>
+        {complaintTargetType === "ATM" && (
+          <Card>
+            <CardHeader>
+              <CardTitle>ATM</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <dl>
+                <DetailRow
+                  label="ATM ID"
+                  value={formatValue(getATMDisplayId(atm))}
+                />
+                <DetailRow
+                  label="Location"
+                  value={formatValue(atm?.locationName)}
+                />
+                <DetailRow
+                  label="ATM registered address"
+                  value={formatValue(atm?.address)}
+                />
+                <DetailRow
+                  label="Installation type"
+                  value={formatLabel(atm?.installationType)}
+                />
+              </dl>
+            </CardContent>
+          </Card>
+        )}
+
+        {complaintTargetType === "BRANCH" && (
+          <Card>
+            <CardHeader>
+              <CardTitle>Branch</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <dl>
+                <DetailRow
+                  label="Branch code"
+                  value={formatValue(branchCode)}
+                />
+                <DetailRow
+                  label="Branch name"
+                  value={formatValue(branchName)}
+                />
+                <DetailRow
+                  label="Bank"
+                  value={formatValue(branchBankName)}
+                />
+                <DetailRow
+                  label="Region"
+                  value={formatValue(branchSnapshot?.regionName)}
+                />
+                <DetailRow
+                  label="District"
+                  value={formatValue(branchSnapshot?.districtName)}
+                />
+                <DetailRow
+                  label="City"
+                  value={formatValue(branchCity)}
+                />
+                <DetailRow
+                  label="Branch registered address"
+                  value={formatValue(branchAddress)}
+                />
+              </dl>
+            </CardContent>
+          </Card>
+        )}
 
         <Card>
           <CardHeader>
             <CardTitle>Linked Job</CardTitle>
           </CardHeader>
           <CardContent>
-            {linkedJob ? (
+            {linkedJob && !jobRelationshipInvalid ? (
               <dl>
+                <DetailRow
+                  label="Job target"
+                  value={getLinkedJobTargetLabel(linkedJob)}
+                />
                 <DetailRow
                   label="Job ID"
                   value={

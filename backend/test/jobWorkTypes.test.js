@@ -108,6 +108,15 @@ test("create validation distinguishes ATM and Branch targets", () => {
     true,
   );
   assert.equal(
+    createJobSchema.safeParse({
+      title: "Branch complaint work",
+      targetType: "BRANCH",
+      branchId: "64b000000000000000000004",
+      complaintId: "64b000000000000000000005",
+    }).success,
+    true,
+  );
+  assert.equal(
     createJobSchema.safeParse({ title: "Missing target", atmId: "64b000000000000000000001" }).success,
     false,
   );

@@ -7,6 +7,8 @@ import { updateComplaint } from "../src/modules/complaints/complaints.controller
 const complaintId = "64b000000000000000000011";
 const jobId = "64b000000000000000000021";
 const atmId = "64b000000000000000000001";
+const branchA = "64b000000000000000000031";
+const branchB = "64b000000000000000000032";
 
 async function withOverrides(overrides, callback) {
   const originals = overrides.map(([target, key]) => [
@@ -91,6 +93,39 @@ test("rejects manual ASSIGNED status without a linked Job", async () => {
   const currentComplaint = makeComplaint({ status: "OPEN" });
   await withOverrides(
     [[Complaint, "findById", async () => currentComplaint]],
+    async () => {
+      const result = await invoke(
+        updateComplaint,
+        request({ status: "ASSIGNED" }),
+      );
+      assert.equal(result.error.statusCode, 400);
+      assert.equal(currentComplaint.status, "OPEN");
+    },
+  );
+});
+
+test("rejects Branch Complaint status changes when the linked Job targets another Branch", async () => {
+  const currentComplaint = makeComplaint({
+    targetType: "BRANCH",
+    atmId: undefined,
+    branchId: branchA,
+    jobId,
+    status: "OPEN",
+  });
+  await withOverrides(
+    [
+      [Complaint, "findById", async () => currentComplaint],
+      [
+        Job,
+        "findById",
+        async () =>
+          makeJob({
+            targetType: "BRANCH",
+            atmId: undefined,
+            branchId: branchB,
+          }),
+      ],
+    ],
     async () => {
       const result = await invoke(
         updateComplaint,

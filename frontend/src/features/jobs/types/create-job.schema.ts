@@ -78,13 +78,6 @@ export const createJobFormSchema = z.object({
         message: "ATM ID is only available for ATM Jobs",
       });
     }
-    if (job.complaintId) {
-      context.addIssue({
-        code: "custom",
-        path: ["complaintId"],
-        message: "Branch Jobs cannot include a complaint",
-      });
-    }
   }
 });
 
