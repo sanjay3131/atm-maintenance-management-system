@@ -46,6 +46,7 @@ import {
 } from "@/features/jobs/hooks/useJobLifecycle";
 import { useJobHistory } from "@/features/jobs/hooks/useJobHistory";
 import { useJob } from "@/features/jobs/hooks/useJob";
+import { useComplaint } from "@/features/complaints/hooks/useComplaint";
 import {
   formatAcSubType,
   formatJobWorkType,
@@ -357,6 +358,13 @@ export default function JobDetailsPage({
     refetch,
     isFetching,
   } = useJob(jobId);
+  const linkedComplaintReference =
+    typeof job?.complaintId === "object" && job.complaintId !== null
+      ? job.complaintId
+      : null;
+  const complaintQuery = useComplaint(
+    !readOnly ? (linkedComplaintReference?._id ?? "") : "",
+  );
   const refreshLatestJob = async () => {
     const refreshed = await refetch();
     return (
@@ -436,8 +444,8 @@ export default function JobDetailsPage({
   const branchTarget = isBranchJob(job);
   const employee =
     typeof job.assignedEmployeeId === "object" ? job.assignedEmployeeId : null;
-  const complaint =
-    typeof job.complaintId === "object" ? job.complaintId : null;
+  const complaint = linkedComplaintReference;
+  const fullComplaint = complaintQuery.data;
   const customer = typeof job.customerId === "object" ? job.customerId : null;
   const customerName = customer?.customerName || NOT_AVAILABLE;
   const reassignmentHistory = job.reassignmentHistory ?? [];
@@ -450,6 +458,165 @@ export default function JobDetailsPage({
     verifyMutation.isPending ||
     approveMutation.isPending ||
     closeMutation.isPending;
+  const complaintATM =
+    fullComplaint?.atmId && typeof fullComplaint.atmId === "object"
+      ? fullComplaint.atmId
+      : null;
+  const complaintBranch =
+    fullComplaint?.branchId && typeof fullComplaint.branchId === "object"
+      ? fullComplaint.branchId
+      : null;
+  const complaintTargetType =
+    fullComplaint?.targetType ??
+    (fullComplaint?.atmId
+      ? "ATM"
+      : fullComplaint?.branchId || fullComplaint?.branchSnapshot
+        ? "BRANCH"
+        : branchTarget
+          ? "BRANCH"
+          : "ATM");
+  const complaintTargetATM =
+    complaintTargetType === "ATM" ? (complaintATM ?? atm) : null;
+  const complaintTargetBranch =
+    complaintTargetType === "BRANCH" ? (complaintBranch ?? branch) : null;
+  const complaintBranchSnapshot = fullComplaint?.branchSnapshot;
+  const complaintTargetBranchCode =
+    complaintBranchSnapshot?.branchCode ||
+    complaintTargetBranch?.branchCode ||
+    (complaintTargetType === "BRANCH" ? branchCode : undefined);
+  const complaintTargetBranchName =
+    complaintBranchSnapshot?.branchName ||
+    complaintTargetBranch?.branchName ||
+    (complaintTargetType === "BRANCH" ? branchName : undefined);
+  const renderComplaintInformation = () => (
+    <Card>
+      <CardHeader>
+        <CardTitle>{t("Complaint")}</CardTitle>
+      </CardHeader>
+      <CardContent>
+        {complaint ? (
+          <>
+            {complaintQuery.isLoading && (
+              <p className="mb-2 text-sm text-muted-foreground" role="status">
+                {localize("Loading full complaint details...")}
+              </p>
+            )}
+            {complaintQuery.isError && (
+              <p className="mb-2 text-sm text-destructive" role="alert">
+                {localize(
+                  "Additional complaint details could not be loaded. Showing the available summary.",
+                )}
+              </p>
+            )}
+            <dl>
+              <DetailRow
+                label={t("Complaint number")}
+                value={formatValue(
+                  fullComplaint?.complaintNumber ?? complaint.complaintNumber,
+                )}
+              />
+              <DetailRow
+                label={localize("Complaint target")}
+                value={
+                  complaintTargetType === "BRANCH"
+                    ? localize("Branch")
+                    : localize("ATM")
+                }
+              />
+              {complaintTargetType === "BRANCH" ? (
+                <>
+                  <DetailRow
+                    label={localize("Branch code")}
+                    value={formatValue(complaintTargetBranchCode)}
+                  />
+                  <DetailRow
+                    label={localize("Branch name")}
+                    value={formatValue(complaintTargetBranchName)}
+                  />
+                </>
+              ) : (
+                <>
+                  <DetailRow
+                    label={t("ATM ID")}
+                    value={formatValue(getATMDisplayId(complaintTargetATM))}
+                  />
+                  <DetailRow
+                    label={localize("ATM location")}
+                    value={formatValue(complaintTargetATM?.locationName)}
+                  />
+                </>
+              )}
+              <DetailRow
+                label={t("Title")}
+                value={formatValue(fullComplaint?.title ?? complaint.title)}
+              />
+              <DetailRow
+                label={localize("Nature of Work")}
+                value={formatValue(
+                  fullComplaint?.natureOfWork ??
+                    fullComplaint?.description ??
+                    complaint.description,
+                )}
+              />
+              <DetailRow
+                label={t("Reported by")}
+                value={formatValue(
+                  fullComplaint?.reportedBy ?? complaint.reportedBy,
+                )}
+              />
+              <DetailRow
+                label={t("Reported via")}
+                value={localize(
+                  formatLabel(
+                    fullComplaint?.reportedVia ?? complaint.reportedVia,
+                  ),
+                )}
+              />
+              <DetailRow
+                label={t("Priority")}
+                value={localize(
+                  formatLabel(fullComplaint?.priority ?? complaint.priority),
+                )}
+              />
+              <DetailRow
+                label={t("Status")}
+                value={localize(
+                  formatLabel(fullComplaint?.status ?? complaint.status),
+                )}
+              />
+              <DetailRow
+                label={t("Reported at")}
+                value={formatDate(
+                  fullComplaint?.reportedAt ?? complaint.reportedAt,
+                  language,
+                )}
+              />
+              <DetailRow
+                label={localize("Complaint Raising Person Phone")}
+                value={fullComplaint?.complaintRaisingPersonPhone?.trim() || "—"}
+              />
+              <DetailRow
+                label={localize("Who to Bill")}
+                value={fullComplaint?.whoToBill?.trim() || "—"}
+              />
+              <DetailRow
+                label={localize("Follow-up Contact Number")}
+                value={fullComplaint?.followUpContactNumber?.trim() || "—"}
+              />
+              <DetailRow
+                label={localize("Complaint contact/site address")}
+                value={fullComplaint?.address?.trim() || "—"}
+              />
+            </dl>
+          </>
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            {t("No complaint is linked to this job.")}
+          </p>
+        )}
+      </CardContent>
+    </Card>
+  );
   const renderTargetInformation = () => (
     <Card>
       <CardHeader>
@@ -470,7 +637,7 @@ export default function JobDetailsPage({
                 value={formatValue(branchName)}
               />
               <DetailRow
-                label={t("Address")}
+                label={localize("Branch registered address")}
                 value={formatValue(branchAddress)}
               />
               <DetailRow
@@ -503,7 +670,7 @@ export default function JobDetailsPage({
                 )}
               />
               <DetailRow
-                label={t("Address")}
+                label={localize("ATM registered address")}
                 value={formatValue(atmDetails?.address || atm?.address)}
               />
               <DetailRow
@@ -1320,49 +1487,7 @@ export default function JobDetailsPage({
           </EmployeeDisclosure>
 
           <EmployeeDisclosure enabled={readOnly} title={t("Complaint")}>
-            <Card>
-              <CardHeader>
-                <CardTitle>{t("Complaint")}</CardTitle>
-              </CardHeader>
-              <CardContent>
-                {complaint ? (
-                  <dl>
-                    <DetailRow
-                      label={t("Complaint number")}
-                      value={formatValue(complaint.complaintNumber)}
-                    />
-                    <DetailRow
-                      label={t("Title")}
-                      value={formatValue(complaint.title)}
-                    />
-                    <DetailRow
-                      label={t("Description")}
-                      value={formatValue(complaint.description)}
-                    />
-                    <DetailRow
-                      label={t("Reported by")}
-                      value={formatValue(complaint.reportedBy)}
-                    />
-                    <DetailRow
-                      label={t("Reported via")}
-                      value={localize(formatLabel(complaint.reportedVia))}
-                    />
-                    <DetailRow
-                      label={t("Status")}
-                      value={localize(formatLabel(complaint.status))}
-                    />
-                    <DetailRow
-                      label={t("Reported at")}
-                      value={formatDate(complaint.reportedAt, language)}
-                    />
-                  </dl>
-                ) : (
-                  <p className="text-sm text-muted-foreground">
-                    {t("No complaint is linked to this job.")}
-                  </p>
-                )}
-              </CardContent>
-            </Card>
+            {renderComplaintInformation()}
           </EmployeeDisclosure>
 
           <EmployeeDisclosure enabled={readOnly} title={t("Lifecycle dates")}>
@@ -1817,49 +1942,7 @@ export default function JobDetailsPage({
               </CardContent>
             </Card>
 
-            <Card>
-              <CardHeader>
-                <CardTitle>{t("Complaint")}</CardTitle>
-              </CardHeader>
-              <CardContent>
-                {complaint ? (
-                  <dl>
-                    <DetailRow
-                      label={t("Complaint number")}
-                      value={formatValue(complaint.complaintNumber)}
-                    />
-                    <DetailRow
-                      label={t("Title")}
-                      value={formatValue(complaint.title)}
-                    />
-                    <DetailRow
-                      label={t("Description")}
-                      value={formatValue(complaint.description)}
-                    />
-                    <DetailRow
-                      label={t("Reported by")}
-                      value={formatValue(complaint.reportedBy)}
-                    />
-                    <DetailRow
-                      label={t("Reported via")}
-                      value={localize(formatLabel(complaint.reportedVia))}
-                    />
-                    <DetailRow
-                      label={t("Status")}
-                      value={localize(formatLabel(complaint.status))}
-                    />
-                    <DetailRow
-                      label={t("Reported at")}
-                      value={formatDate(complaint.reportedAt, language)}
-                    />
-                  </dl>
-                ) : (
-                  <p className="text-sm text-muted-foreground">
-                    {t("No complaint is linked to this job.")}
-                  </p>
-                )}
-              </CardContent>
-            </Card>
+            {renderComplaintInformation()}
 
             <Card>
               <CardHeader>

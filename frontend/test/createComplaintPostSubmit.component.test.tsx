@@ -23,6 +23,8 @@ import ComplaintDetailsPage from "../src/pages/admin/ComplaintDetailsPage";
 
 const mocks = vi.hoisted(() => ({
   createComplaint: vi.fn(),
+  useScopedATMs: vi.fn(),
+  useCustomers: vi.fn(),
   useAdminComplaints: vi.fn(),
   useComplaint: vi.fn(),
   useJob: vi.fn(),
@@ -50,12 +52,43 @@ vi.mock("@/features/atms/hooks/useATMs", () => ({
   }),
 }));
 
-vi.mock("@/features/customers/hooks/useCustomers", () => ({
-  useCustomers: () => ({
+vi.mock("@/features/atms/hooks/useScopedATMs", () => ({
+  useScopedATMs: (params: unknown, enabled: boolean) =>
+    mocks.useScopedATMs(params, enabled),
+}));
+
+vi.mock("@/features/banks/hooks/useBanks", () => ({
+  useBanks: () => ({
     data: [],
     isLoading: false,
     isError: false,
+    isFetching: false,
+    refetch: vi.fn(),
   }),
+}));
+
+vi.mock("@/features/users/hooks/useRegionsByBank", () => ({
+  useRegionsByBank: () => ({
+    data: [],
+    isLoading: false,
+    isError: false,
+    isFetching: false,
+    refetch: vi.fn(),
+  }),
+}));
+
+vi.mock("@/features/users/hooks/useDistricts", () => ({
+  useDistricts: () => ({
+    data: [],
+    isLoading: false,
+    isError: false,
+    isFetching: false,
+    refetch: vi.fn(),
+  }),
+}));
+
+vi.mock("@/features/customers/hooks/useCustomers", () => ({
+  useCustomers: () => mocks.useCustomers(),
 }));
 
 vi.mock("@/features/branches/hooks/useBranches", () => ({
@@ -215,20 +248,20 @@ function renderComplaintDialog(
 }
 
 async function submitValidComplaint() {
-  fillComplaintForm();
+  await fillComplaintForm();
   clickComplaintSubmit();
 }
 
-function fillComplaintForm() {
+async function fillComplaintForm() {
   fireEvent.change(screen.getByLabelText("Title"), {
     target: { value: "ATM screen is blank" },
   });
   fireEvent.change(screen.getByLabelText("Nature of Work"), {
     target: { value: "The screen stopped working." },
   });
-  fireEvent.change(selectForLabel("ATM"), {
-    target: { value: "64b000000000000000000001" },
-  });
+  const atmCombobox = screen.getByRole("combobox", { name: "ATM" });
+  fireEvent.focus(atmCombobox);
+  fireEvent.click(await screen.findByRole("option", { name: /ATM-001/ }));
   fireEvent.change(screen.getByLabelText("Reported by"), {
     target: { value: "Alex Admin" },
   });
@@ -299,6 +332,43 @@ function getDetailValue(label: string) {
 
 beforeEach(() => {
   mocks.createComplaint.mockReset();
+  mocks.useCustomers.mockReset();
+  mocks.useCustomers.mockReturnValue({
+    data: [],
+    isLoading: false,
+    isError: false,
+  });
+  mocks.useScopedATMs.mockReset();
+  mocks.useScopedATMs.mockReturnValue({
+    data: {
+      atms: [
+        {
+          _id: "64b000000000000000000001",
+          atmId: "ATM-001",
+          clientAtmId: "CLIENT-ATM-001",
+          locationName: "Central",
+          city: "Central City",
+          address: "ATM address",
+          status: "ACTIVE",
+          bankId: { _id: "bank-1", bankName: "Bank One" },
+          districtId: { _id: "district-1", districtName: "Central District" },
+          regionId: { _id: "region-1", name: "Central Region" },
+          assignedEmployeeId: [],
+        },
+      ],
+      pagination: { page: 1, limit: 10, total: 1, totalPages: 1 },
+      summary: {
+        total: 1,
+        statusCounts: { ACTIVE: 1 },
+        linkedCustomers: 0,
+        linkedEmployees: 0,
+      },
+    },
+    isLoading: false,
+    isError: false,
+    isFetching: false,
+    refetch: vi.fn(),
+  });
   mocks.useAdminComplaints.mockReturnValue({
     data: {
       complaints: [],
@@ -361,7 +431,7 @@ describe("complaint creation and details", () => {
     );
     renderComplaintDialog();
 
-    fillComplaintForm();
+    await fillComplaintForm();
     clickComplaintSubmit();
     clickComplaintSubmit();
     await waitFor(() =>
@@ -371,6 +441,73 @@ describe("complaint creation and details", () => {
     expect(
       await screen.findByRole("button", { name: "Create Job Now" }),
     ).toBeTruthy();
+  });
+
+  it("keeps the selected ATM and associated Customer while searching again", async () => {
+    mocks.createComplaint.mockResolvedValue(createdComplaint);
+    mocks.useCustomers.mockReturnValue({
+      data: [
+        {
+          _id: "64b000000000000000000003",
+          customerName: "Central Customer",
+          customerEmail: "central@example.test",
+        },
+      ],
+      isLoading: false,
+      isError: false,
+    });
+    const atmRecord = {
+      _id: "64b000000000000000000001",
+      atmId: "ATM-001",
+      clientAtmId: "CLIENT-ATM-001",
+      locationName: "Central",
+      city: "Central City",
+      address: "ATM address",
+      status: "ACTIVE",
+      bankId: { _id: "bank-1", bankName: "Bank One" },
+      districtId: { _id: "district-1", districtName: "Central District" },
+      regionId: { _id: "region-1", name: "Central Region" },
+      assignedEmployeeId: [],
+      customer: "64b000000000000000000003",
+    };
+    mocks.useScopedATMs.mockReturnValue({
+      data: {
+        atms: [atmRecord],
+        pagination: { page: 1, limit: 10, total: 1, totalPages: 1 },
+        summary: {
+          total: 1,
+          statusCounts: { ACTIVE: 1 },
+          linkedCustomers: 1,
+          linkedEmployees: 0,
+        },
+      },
+      isLoading: false,
+      isError: false,
+      isFetching: false,
+      refetch: vi.fn(),
+    });
+    renderComplaintDialog();
+
+    await fillComplaintForm();
+    const customerSelect = selectForLabel("Customer");
+    expect(customerSelect.value).toBe("64b000000000000000000003");
+
+    const atmCombobox = screen.getByRole("combobox", { name: "ATM" });
+    fireEvent.focus(atmCombobox);
+    fireEvent.change(atmCombobox, {
+      target: { value: "search after selection" },
+    });
+    expect(customerSelect.value).toBe("64b000000000000000000003");
+
+    clickComplaintSubmit();
+    await waitFor(() => {
+      expect(mocks.createComplaint).toHaveBeenCalledWith(
+        expect.objectContaining({
+          atmId: atmRecord._id,
+          customerId: "64b000000000000000000003",
+        }),
+      );
+    });
   });
 
   it("keeps the saved OPEN complaint and does not resubmit for Create Job Later", async () => {
@@ -753,12 +890,16 @@ describe("complaint creation and details", () => {
     fireEvent.change(screen.getByLabelText("Nature of Work"), {
       target: { value: "Inspect the branch power supply." },
     });
+    const atmCombobox = screen.getByRole("combobox", { name: "ATM" });
+    fireEvent.focus(atmCombobox);
+    fireEvent.click(await screen.findByRole("option", { name: /ATM-001/ }));
+    expect(screen.getByText("Customer", { exact: true })).toBeTruthy();
     fireEvent.change(selectForLabel("Complaint target"), {
       target: { value: "BRANCH" },
     });
-    fireEvent.change(selectForLabel("Branch"), {
-      target: { value: "64b000000000000000000002" },
-    });
+    const branchCombobox = screen.getByRole("combobox", { name: "Branch" });
+    fireEvent.focus(branchCombobox);
+    fireEvent.click(await screen.findByRole("option", { name: /BR-001/ }));
     fireEvent.change(screen.getByLabelText("Reported by"), {
       target: { value: "Alex Admin" },
     });
@@ -787,7 +928,7 @@ describe("complaint creation and details", () => {
   it("submits optional complaint contact fields as strings", async () => {
     mocks.createComplaint.mockResolvedValue(createdComplaint);
     renderComplaintDialog();
-    fillComplaintForm();
+    await fillComplaintForm();
     fireEvent.change(screen.getByLabelText("Complaint Raising Person Phone"), {
       target: { value: "+1 (555) 010-1234" },
     });
@@ -854,9 +995,9 @@ describe("complaint creation and details", () => {
     fireEvent.change(selectForLabel("Complaint target"), {
       target: { value: "BRANCH" },
     });
-    fireEvent.change(selectForLabel("Branch"), {
-      target: { value: "64b000000000000000000002" },
-    });
+    const branchCombobox = screen.getByRole("combobox", { name: "Branch" });
+    fireEvent.focus(branchCombobox);
+    fireEvent.click(await screen.findByRole("option", { name: /BR-001/ }));
     fireEvent.change(screen.getByLabelText("Reported by"), {
       target: { value: "Alex Admin" },
     });
