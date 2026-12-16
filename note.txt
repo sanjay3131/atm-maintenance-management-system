@@ -40,11 +40,11 @@ bank -> branch -> change dec as nature of work .
 atm / branch 
 
 reported by nearby need a text box to add contat number of complaint raising person 
-bill too , follow up contact num , address feilds to add. 
+bill too , follow up contact num , address feilds to add. [done]
 
 
 
-in job assign we need multiple emp to choose . even thought there from diff atms . 
+in job assign we need multiple emp to choose . even thought there from diff atms . [done]
 
 password view on in all password field . [done]
 superadmin can create admin with email otp . 

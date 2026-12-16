@@ -16,10 +16,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { getATMDisplayId } from "@/features/atms/atmDisplay.utils";
 import { useMyJobs } from "@/features/jobs/hooks/useMyJobs";
 import type {
-  Job,
   JobPriority,
   JobStatus,
 } from "@/features/jobs/types/job.types";
@@ -31,10 +29,12 @@ import {
 } from "@/features/employee-portal/i18n";
 import {
   EMPLOYEE_JOB_STATUSES,
+  getEmployeeJobStatusClassName,
   getEmployeeJobsPage,
   getEmployeeJobsStatusChange,
   parseEmployeeJobStatusFilter,
 } from "@/features/jobs/utils/employeeJobs.utils";
+import { getEmployeeJobTargetDetails } from "@/features/jobs/utils/employeeJobTarget.utils";
 import {
   formatAcSubType,
   formatJobWorkType,
@@ -73,21 +73,6 @@ function formatLabel(
   return labels[formatted] ? t(labels[formatted]) : formatted;
 }
 
-function getATM(job: Job) {
-  return typeof job.atmId === "object" && job.atmId !== null ? job.atmId : null;
-}
-
-function getStatusVariant(status: JobStatus) {
-  if (status === "REJECTED" || status === "CANCELLED") {
-    return "destructive" as const;
-  }
-  if (status === "PENDING" || status === "ON_HOLD") {
-    return "secondary" as const;
-  }
-  if (status === "CLOSED") return "outline" as const;
-  return "default" as const;
-}
-
 function getPriorityVariant(priority: JobPriority) {
   if (priority === "critical" || priority === "high") {
     return "destructive" as const;
@@ -115,11 +100,11 @@ function getErrorMessage(
 
 function JobsSkeleton({ label }: { label: string }) {
   return (
-    <div className="grid gap-3 xl:grid-cols-2" role="status">
+    <div className="grid gap-4 lg:grid-cols-2" role="status">
       {Array.from({ length: 4 }, (_, index) => (
         <div
           key={index}
-          className="h-56 animate-pulse rounded-lg border bg-muted/40 motion-reduce:animate-none"
+          className="min-h-64 animate-pulse rounded-xl border bg-card motion-reduce:animate-none"
         />
       ))}
       <p className="sr-only">{label}</p>
@@ -170,8 +155,8 @@ export default function EmployeeJobsPage() {
 
   if (hasInvalidStatus) {
     return (
-      <main className="min-w-0 space-y-4 p-3 sm:p-5">
-        <h1 className="sr-only">{t("My Jobs")}</h1>
+      <main className={`min-w-0 space-y-4 p-3 sm:p-5 ${employeeLanguageClasses(language, "", "lg:p-6")}`}>
+        <h1 className="text-xl font-semibold tracking-tight">{t("My Jobs")}</h1>
         <div
           className="mx-auto flex min-w-0 max-w-7xl flex-col gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950 sm:flex-row sm:items-center sm:justify-between dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-100"
           role="alert"
@@ -194,28 +179,35 @@ export default function EmployeeJobsPage() {
 
   const jobs = data?.jobs ?? [];
   const pagination = data?.pagination;
+  const statusCounts = data?.statusCounts ?? {};
+  const assignedJobCount = Object.values(statusCounts).reduce(
+    (total, count) => total + (count ?? 0),
+    0,
+  );
   const searchTerm = search.trim().toLowerCase();
   const visibleJobs = jobs.filter((job) => {
     if (!searchTerm) return true;
-    const atm = getATM(job);
+    const target = getEmployeeJobTargetDetails(job);
     return [
       job.jobId,
       job.jobNumber,
       job.title,
-      atm?.clientAtmId,
-      atm?.atmId,
-      atm?.locationName,
+      target.identity,
+      target.name,
+      target.address,
+      target.city,
+      target.bankName,
     ]
-      .filter(Boolean)
-      .some((value) => value!.toLowerCase().includes(searchTerm));
+      .filter((value): value is string => Boolean(value))
+      .some((value) => value.toLowerCase().includes(searchTerm));
   });
 
   if (isLoading) {
     return (
       <main className={`min-w-0 ${employeeLanguageClasses(language, "p-4 sm:p-6 lg:p-8", "p-3 sm:p-5 lg:p-6")}`}>
         <div className="mx-auto max-w-7xl space-y-4">
-          <div className="h-5 w-36 animate-pulse rounded bg-muted motion-reduce:animate-none" />
-          <div className="h-24 animate-pulse rounded-lg border bg-muted/40 motion-reduce:animate-none" />
+          <h1 className="text-xl font-semibold tracking-tight">{t("My Jobs")}</h1>
+          <div className="h-24 animate-pulse rounded-xl border bg-card motion-reduce:animate-none" />
           <JobsSkeleton label={t("Loading your jobs...")} />
         </div>
       </main>
@@ -225,8 +217,10 @@ export default function EmployeeJobsPage() {
   if (isError) {
     return (
       <main className={`min-w-0 ${employeeLanguageClasses(language, "p-4 sm:p-6", "p-3 sm:p-4")}`}>
-        <h1 className="sr-only">{t("My Jobs")}</h1>
-        <div className="mt-6 max-w-xl rounded-lg border border-destructive/30 bg-destructive/5 p-5" role="alert">
+        <div className="mx-auto max-w-7xl">
+          <h1 className="text-xl font-semibold tracking-tight">{t("My Jobs")}</h1>
+        </div>
+        <div className="mx-auto mt-6 max-w-xl rounded-xl border border-destructive/30 bg-card p-5" role="alert">
           <p className="font-medium text-destructive">
             {t("Could not load your jobs.")}
           </p>
@@ -249,21 +243,43 @@ export default function EmployeeJobsPage() {
 
   return (
     <main className={`min-w-0 bg-background text-foreground ${employeeLanguageClasses(language, "p-3 sm:p-5 lg:p-8", "p-2 sm:p-4 lg:p-6")}`}>
-      <div className={`mx-auto max-w-7xl min-w-0 ${employeeLanguageClasses(language, "space-y-4", "space-y-3")}`}>
-        <header className="flex min-w-0 flex-wrap items-center gap-2 border-b pb-3">
-          <h1 className="sr-only">{t("My Jobs")}</h1>
-          <p className="text-sm text-muted-foreground">
+      <div className={`mx-auto max-w-7xl min-w-0 ${employeeLanguageClasses(language, "space-y-5", "space-y-4")}`}>
+        <header className="flex min-w-0 flex-wrap items-end justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight">{t("My Jobs")}</h1>
+            <p className="mt-1 text-sm text-muted-foreground">
             {t("Assigned jobs: {count}", {
-              count: (pagination?.total ?? 0).toLocaleString(
+              count: assignedJobCount.toLocaleString(
                 language === "ta" ? "ta-IN" : "en-IN",
               ),
             })}
-          </p>
+            </p>
+          </div>
         </header>
 
         <section
+          aria-label={t("Job status summary")}
+          className="grid min-w-0 grid-cols-2 divide-x divide-y overflow-hidden rounded-xl border bg-card sm:grid-cols-4 sm:divide-y-0"
+        >
+          {(["ASSIGNED", "ACCEPTED", "IN_PROGRESS", "COMPLETED"] as const).map(
+            (jobStatus) => (
+              <div key={jobStatus} className="min-w-0 p-3 sm:p-4">
+                <p className="break-words text-sm text-muted-foreground [overflow-wrap:anywhere]">
+                  {employeeJobStatusLabel(jobStatus, t)}
+                </p>
+                <p className="mt-1 text-2xl font-semibold tabular-nums">
+                  {(statusCounts[jobStatus] ?? 0).toLocaleString(
+                    language === "ta" ? "ta-IN" : "en-IN",
+                  )}
+                </p>
+              </div>
+            ),
+          )}
+        </section>
+
+        <section
           aria-label={t("Search this page")}
-          className="grid min-w-0 gap-3 rounded-lg border bg-card p-3 sm:p-4 lg:grid-cols-[minmax(0,1fr)_minmax(14rem,0.55fr)] lg:items-end"
+          className="grid min-w-0 gap-3 rounded-xl border bg-card p-3 sm:p-4 lg:grid-cols-[minmax(0,1fr)_minmax(14rem,0.55fr)] lg:items-end"
         >
           <label className="min-w-0 space-y-1.5">
             <span className="text-xs font-medium text-muted-foreground">
@@ -277,7 +293,7 @@ export default function EmployeeJobsPage() {
                 aria-label={t("Search this page")}
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                placeholder={t("Job ID, title, or ATM")}
+                placeholder={t("Job ID, title, target, or location")}
                 className="h-11 w-full min-w-0 rounded-lg border border-input bg-background pl-9 pr-3 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
               />
             </span>
@@ -369,32 +385,51 @@ export default function EmployeeJobsPage() {
             </Button>
           </div>
         ) : (
-          <div className="grid min-w-0 gap-3 xl:grid-cols-2">
+          <div className="grid min-w-0 gap-4 lg:grid-cols-2">
             {visibleJobs.map((job) => {
-              const atm = getATM(job);
+              const target = getEmployeeJobTargetDetails(job);
+              const assignedAt = job.assignedAt
+                ? new Date(job.assignedAt)
+                : null;
+              const assignedAtLabel =
+                assignedAt && !Number.isNaN(assignedAt.getTime())
+                  ? assignedAt.toLocaleDateString(
+                      language === "ta" ? "ta-IN" : "en-IN",
+                      { year: "numeric", month: "short", day: "numeric" },
+                    )
+                  : null;
+              const targetPrimary =
+                target.type === "BRANCH"
+                  ? target.name || target.identity
+                  : target.identity;
               return (
                 <Card
                   key={job._id}
-                  className="min-w-0 overflow-hidden rounded-lg shadow-none"
+                  className="min-w-0 overflow-hidden rounded-xl shadow-none"
                 >
-                  <CardHeader className="space-y-2 p-4 pb-2">
+                  <CardHeader className="space-y-3 p-4 pb-3 sm:p-5 sm:pb-3">
                     <div className="flex min-w-0 items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
-                        <p className="break-words text-xs font-medium tracking-wide text-muted-foreground [overflow-wrap:anywhere]">
-                          {job.jobNumber || job.jobId}
+                        <p className="break-words text-xs font-medium text-muted-foreground [overflow-wrap:anywhere]">
+                          {t("Job ID")}: {job.jobId}
                         </p>
+                        {job.jobNumber && job.jobNumber !== job.jobId && (
+                          <p className="mt-1 break-words text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                            {t("Job number")}: {job.jobNumber}
+                          </p>
+                        )}
                       </div>
                       <Badge
-                        variant={getStatusVariant(job.status)}
-                        className="max-w-[52%] shrink-0 whitespace-normal text-center leading-4 [overflow-wrap:anywhere]"
+                        variant="outline"
+                        className={`max-w-[52%] shrink-0 whitespace-normal text-center leading-4 [overflow-wrap:anywhere] ${getEmployeeJobStatusClassName(job.status)}`}
                       >
                         {formatLabel(job.status, t)}
                       </Badge>
                     </div>
-                    <CardTitle className="min-w-0 break-words text-base font-semibold leading-6 [overflow-wrap:anywhere]">
+                    <CardTitle className="min-w-0 break-words text-lg font-semibold leading-6 [overflow-wrap:anywhere]">
                       {job.title}
                     </CardTitle>
-                    <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                    <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm text-muted-foreground">
                       <span className="max-w-full break-words rounded-md bg-muted px-2 py-1 font-medium leading-5 text-foreground [overflow-wrap:anywhere]">
                         {employeeDisplayLabel(
                           formatJobWorkType(job.workType),
@@ -417,34 +452,52 @@ export default function EmployeeJobsPage() {
                       </Badge>
                     </div>
                   </CardHeader>
-                  <CardContent className="space-y-3 p-4 pt-1">
-                    <div className="min-w-0 border-t pt-3">
+                  <CardContent className="space-y-4 p-4 pt-0 sm:p-5 sm:pt-0">
+                    <div className="min-w-0 rounded-lg bg-muted/50 p-3">
                       <p className="text-xs font-medium text-muted-foreground">
-                        {t("ATM")}
+                        {t(target.type === "BRANCH" ? "Branch" : "ATM")}
                       </p>
-                      <p className="mt-0.5 min-w-0 break-words text-sm font-semibold [overflow-wrap:anywhere]">
-                        {getATMDisplayId(atm) || t("Not available")}
+                      <p className="mt-1 min-w-0 break-words text-sm font-semibold leading-5 [overflow-wrap:anywhere]">
+                        {targetPrimary || t("Not available")}
                       </p>
-                      {atm?.locationName || atm?.address ? (
+                      {target.type === "BRANCH" &&
+                        target.name &&
+                        target.identity && (
+                          <p className="mt-1 break-words text-xs leading-5 text-muted-foreground [overflow-wrap:anywhere]">
+                            {t("Branch code")}: {target.identity}
+                          </p>
+                        )}
+                      {target.type === "ATM" && target.name && (
+                        <p className="mt-1 break-words text-sm leading-5 text-foreground [overflow-wrap:anywhere]">
+                          {target.name}
+                        </p>
+                      )}
+                      {(target.address || target.city || target.bankName) && (
                         <div className="mt-2 min-w-0 space-y-1">
-                          {atm.locationName && (
+                          {target.address && (
                             <p className="break-words text-sm leading-5 text-foreground [overflow-wrap:anywhere]">
-                              {atm.locationName}
+                              {target.address}
                             </p>
                           )}
-                          {atm.address && atm.address !== atm.locationName && (
+                          {target.city && (
+                            <p className="break-words text-sm leading-5 text-foreground [overflow-wrap:anywhere]">
+                              {target.city}
+                            </p>
+                          )}
+                          {target.bankName && (
                             <p className="break-words text-xs leading-5 text-muted-foreground [overflow-wrap:anywhere]">
-                              {atm.address}
+                              {t("Bank")}: {target.bankName}
                             </p>
                           )}
                         </div>
-                      ) : (
-                        <p className="mt-2 min-w-0 break-words text-sm leading-5 text-muted-foreground [overflow-wrap:anywhere]">
-                          {t("Location")}: {t("Not available")}
-                        </p>
                       )}
                     </div>
 
+                    {assignedAtLabel && (
+                      <p className="text-xs text-muted-foreground">
+                        {t("Assigned at")}: {assignedAtLabel}
+                      </p>
+                    )}
                     {job.description && (
                       <div className="min-w-0">
                         <p className="text-xs font-medium text-muted-foreground">
@@ -465,7 +518,7 @@ export default function EmployeeJobsPage() {
                     <div className="border-t pt-3">
                       <Button
                         type="button"
-                        variant="outline"
+                        variant="default"
                         aria-label={t("View details for {job}", {
                           job: job.jobNumber || job.jobId,
                         })}

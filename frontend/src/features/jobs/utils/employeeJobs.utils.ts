@@ -14,6 +14,27 @@ export const EMPLOYEE_JOB_STATUSES = [
   "CANCELLED",
 ] as const satisfies readonly JobStatus[];
 
+export function getEmployeeJobStatusClassName(status: JobStatus) {
+  switch (status) {
+    case "PENDING":
+    case "ASSIGNED":
+    case "ON_HOLD":
+      return "border-amber-500/30 bg-amber-500/10 text-amber-900 dark:text-amber-200";
+    case "ACCEPTED":
+    case "IN_PROGRESS":
+      return "border-primary/30 bg-primary/10 text-primary";
+    case "COMPLETED":
+    case "VERIFIED":
+    case "APPROVED":
+      return "border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200";
+    case "REJECTED":
+    case "CANCELLED":
+      return "border-destructive/30 bg-destructive/10 text-destructive";
+    default:
+      return "border-border bg-muted text-muted-foreground";
+  }
+}
+
 function isJobStatus(value: string): value is JobStatus {
   return (EMPLOYEE_JOB_STATUSES as readonly string[]).includes(value);
 }

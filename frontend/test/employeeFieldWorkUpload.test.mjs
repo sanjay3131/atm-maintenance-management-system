@@ -14,11 +14,21 @@ const queuePath = new URL(
   "../src/features/jobs/utils/photoUploadQueue.ts",
   import.meta.url,
 );
+const detailsPath = new URL(
+  "../src/pages/employee/EmployeeJobDetailsView.tsx",
+  import.meta.url,
+);
+const i18nPath = new URL(
+  "../src/features/employee-portal/i18n.tsx",
+  import.meta.url,
+);
 
-const [panel, service, queue] = await Promise.all([
+const [panel, service, queue, details, i18n] = await Promise.all([
   readFile(panelPath, "utf8"),
   readFile(servicePath, "utf8"),
   readFile(queuePath, "utf8"),
+  readFile(detailsPath, "utf8"),
+  readFile(i18nPath, "utf8"),
 ]);
 
 test("employee photo upload sends one pending photo per request", () => {
@@ -119,4 +129,56 @@ test("Before and After uploads share the same independent photo-type flow", () =
   assert.match(panel, /\{ type: "before", title: "Before photos" \}/);
   assert.match(panel, /\{ type: "after", title: "After photos" \}/);
   assert.match(panel, /REQUIRED_PHOTOS_PER_TYPE/);
+});
+
+test("before-work screen renders three slots and gates Continue Work on persisted photos", () => {
+  assert.match(
+    panel,
+    /Array\.from\(\{\s*length: REQUIRED_PHOTOS_PER_TYPE\s*\}/,
+  );
+  assert.match(
+    panel,
+    /const persistedCount = persistedCounts\.before/,
+  );
+  assert.match(
+    panel,
+    /aria-valuenow=\{Math\.min\(REQUIRED_PHOTOS_PER_TYPE, persistedCount\)\}/,
+  );
+
+  const actionIndex = details.indexOf('{t("Continue Work")}');
+  assert.notEqual(actionIndex, -1);
+  const buttonStart = details.lastIndexOf("<Button", actionIndex);
+  const buttonEnd = details.indexOf("</Button>", actionIndex);
+  const continueButton = details.slice(buttonStart, buttonEnd);
+  assert.match(
+    continueButton,
+    /disabled=\{\s*mutationPending \|\|\s*progress\.before < EMPLOYEE_REQUIRED_PHOTOS_PER_TYPE/,
+  );
+});
+
+test("before-photo guidance matches the ATM or Branch job target", () => {
+  assert.match(
+    panel,
+    /isBranchJob\s*\?\s*t\(\s*"Capture three clear photos of the Branch work area before work begins\.",?\s*\)\s*:\s*t\(\s*"Capture three clear photos of the full ATM before work begins\.",?\s*\)/,
+  );
+  assert.match(
+    panel,
+    /isBranchJob\s*\?\s*t\(\s*"Make sure the relevant Branch equipment and work area are visible in each photo\.",?\s*\)\s*:\s*t\(\s*"Make sure the full ATM is visible in each photo\.",?\s*\)/,
+  );
+  assert.match(
+    i18n,
+    /"Capture three clear photos of the Branch work area before work begins\.":\s*"Capture three clear photos of the Branch work area before work begins\."/,
+  );
+  assert.match(
+    i18n,
+    /"Capture three clear photos of the Branch work area before work begins\.":\s*"வேலையைத் தொடங்குவதற்கு முன் கிளைப் பணிப் பகுதியைத் தெளிவாகக் காட்டும் மூன்று படங்களை எடுக்கவும்\."/,
+  );
+  assert.match(
+    i18n,
+    /"Make sure the relevant Branch equipment and work area are visible in each photo\.":\s*"Make sure the relevant Branch equipment and work area are visible in each photo\."/,
+  );
+  assert.match(
+    i18n,
+    /"Make sure the relevant Branch equipment and work area are visible in each photo\.":\s*"ஒவ்வொரு படத்திலும் தொடர்புடைய கிளை உபகரணங்களும் பணிப் பகுதியும் தெளிவாகத் தெரிவதை உறுதிசெய்யவும்\."/,
+  );
 });

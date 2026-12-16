@@ -444,7 +444,8 @@ export const employeeEnglish = {
   "Loading your jobs...": "Loading your jobs...",
   "Could not load your jobs.": "Could not load your jobs.",
   "Search this page": "Search this page",
-  "Job ID, title, or ATM": "Job ID, title, or ATM",
+  "Job status summary": "Job status summary",
+  "Job ID, title, target, or location": "Job ID, title, target, or location",
   Status: "Status",
   "All statuses": "All statuses",
   "Clear status filter": "Clear status filter",
@@ -526,7 +527,9 @@ export const employeeEnglish = {
   "The attendance request could not be completed. Please try again.":
     "The attendance request could not be completed. Please try again.",
   "Accept Job": "Accept Job",
+  "Accepting...": "Accepting...",
   "Start Job": "Start Job",
+  "Resuming...": "Resuming...",
   "Resume Job": "Resume Job",
   "Hold Job": "Hold Job",
   "Put Job On Hold": "Put Job On Hold",
@@ -566,6 +569,9 @@ export const employeeEnglish = {
   Type: "Type",
   "Scheduled date": "Scheduled date",
   "ATM Information": "ATM Information",
+  Branch: "Branch",
+  "Branch Information": "Branch Information",
+  "Branch code": "Branch code",
   Location: "Location",
   Address: "Address",
   Bank: "Bank",
@@ -603,11 +609,36 @@ export const employeeEnglish = {
     "This Job is no longer assigned to you, so its material history is unavailable.",
   "This Job is no longer available.": "This Job is no longer available.",
   "Field Work": "Field Work",
+  "Maintenance in progress": "Maintenance in progress",
+  "Complete the requested work and record anything used.":
+    "Complete the requested work and record anything used.",
   "Continue fieldwork": "Continue fieldwork",
+  "Continue Work": "Continue Work",
+  "Save all 3 Before photos to enable Continue Work and putting this job on hold.":
+    "Save all 3 Before photos to enable Continue Work and putting this job on hold.",
   "Fieldwork progress": "Fieldwork progress",
   "{count} of {required} photos uploaded":
     "{count} of {required} photos uploaded",
   "GPS location": "GPS location",
+  "GPS Verification": "GPS Verification",
+  "Stay within 20 m of the assigned ATM. The server checks your location again when you complete the job.":
+    "Stay within 20 m of the assigned ATM. The server checks your location again when you complete the job.",
+  "Assigned ATM": "Assigned ATM",
+  "The current GPS completion check requires an ATM target. Branch-only GPS completion is not supported.":
+    "The current GPS completion check requires an ATM target. Branch-only GPS completion is not supported.",
+  "{distance} m": "{distance} m",
+  "GPS accuracy": "GPS accuracy",
+  "±{accuracy} m": "±{accuracy} m",
+  "Location captured within 20 m. The server will validate again at completion.":
+    "Location captured within 20 m. The server will validate again at completion.",
+  "Checking location...": "Checking location...",
+  "Stale location": "Stale location",
+  "Not checked": "Not checked",
+  "Allow location access when your browser asks, then verify your current location.":
+    "Allow location access when your browser asks, then verify your current location.",
+  "Retry GPS capture": "Retry GPS capture",
+  "Verify Location": "Verify Location",
+  "Continue to Before photos": "Continue to Before photos",
   "The server checks your submitted location against the ATM before completing the job.":
     "The server checks your submitted location against the ATM before completing the job.",
   "Getting location...": "Getting location...",
@@ -640,10 +671,29 @@ export const employeeEnglish = {
   "Submit Current Location for ATM Review":
     "Submit Current Location for ATM Review",
   "Cleaning photos": "Cleaning photos",
+  "Before-Work Photos": "Before-Work Photos",
+  "Capture three clear photos of the full ATM before work begins.":
+    "Capture three clear photos of the full ATM before work begins.",
+  "Capture three clear photos of the Branch work area before work begins.":
+    "Capture three clear photos of the Branch work area before work begins.",
+  "Make sure the full ATM is visible in each photo.":
+    "Make sure the full ATM is visible in each photo.",
+  "Make sure the relevant Branch equipment and work area are visible in each photo.":
+    "Make sure the relevant Branch equipment and work area are visible in each photo.",
+  "Before photo progress": "Before photo progress",
+  "Before photo {number}": "Before photo {number}",
+  "Uploaded and saved": "Uploaded and saved",
+  "Pending upload": "Pending upload",
+  "Photo required": "Photo required",
+  "Add a before-work photo": "Add a before-work photo",
+  "Replace {type} photo {number}": "Replace {type} photo {number}",
+  "All three Before photos are uploaded and saved.":
+    "All three Before photos are uploaded and saved.",
   "Before photos": "Before photos",
   "After photos": "After photos",
   "Missing photo evidence": "Missing photo evidence",
   "{count}/{required} saved": "{count}/{required} saved",
+  "{count} of {required} saved": "{count} of {required} saved",
   "{count} selected": "{count} selected",
   "{type}: {count}/{required} saved; {remaining} remaining":
     "{type}: {count}/{required} saved; {remaining} remaining",
@@ -1410,7 +1460,8 @@ const employeeTamil: Dictionary = {
   "Could not load your jobs.": "உங்கள் வேலைகளைப் பெற முடியவில்லை.",
   "Not available": "கிடைக்கவில்லை",
   "Search this page": "இந்தப் பக்கத்தில் தேடவும்",
-  "Job ID, title, or ATM": "வேலை எண், தலைப்பு அல்லது ATM",
+  "Job status summary": "வேலை நிலைச் சுருக்கம்",
+  "Job ID, title, target, or location": "வேலை எண், தலைப்பு, இலக்கு அல்லது இடம்",
   Status: "நிலை",
   "All statuses": "அனைத்து நிலைகளும்",
   "Clear status filter": "நிலை வடிகட்டியை நீக்கவும்",
@@ -1490,7 +1541,9 @@ const employeeTamil: Dictionary = {
   "The attendance request could not be completed. Please try again.":
     "வருகைப் பதிவைச் செய்ய முடியவில்லை. மீண்டும் முயற்சிக்கவும்.",
   "Accept Job": "வேலையை ஏற்கவும்",
+  "Accepting...": "ஏற்கப்படுகிறது...",
   "Start Job": "வேலையைத் தொடங்கவும்",
+  "Resuming...": "மீண்டும் தொடங்கப்படுகிறது...",
   "Resume Job": "வேலையை மீண்டும் தொடங்கவும்",
   "Hold Job": "வேலையைத் தற்காலிகமாக நிறுத்தவும்",
   "Put Job On Hold": "வேலையைத் தற்காலிகமாக நிறுத்தவும்",
@@ -1532,6 +1585,9 @@ const employeeTamil: Dictionary = {
   Type: "வகை",
   "Scheduled date": "திட்டமிட்ட தேதி",
   "ATM Information": "ATM விவரங்கள்",
+  Branch: "கிளை",
+  "Branch Information": "கிளை விவரங்கள்",
+  "Branch code": "கிளைக் குறியீடு",
   Location: "இடம்",
   Address: "முகவரி",
   Bank: "வங்கி",
@@ -1568,11 +1624,36 @@ const employeeTamil: Dictionary = {
     "இந்த வேலை இனி உங்களுக்கு ஒதுக்கப்படவில்லை. பொருள் வரலாறு கிடைக்காது.",
   "This Job is no longer available.": "இந்த வேலை இனி கிடைக்காது.",
   "Field Work": "களப் பணி",
+  "Maintenance in progress": "பணி நடைபெற்று வருகிறது",
+  "Complete the requested work and record anything used.":
+    "கோரிய பணியை முடித்து, பயன்படுத்திய பொருட்களைப் பதிவு செய்யவும்.",
   "Continue fieldwork": "களப்பணியைத் தொடரவும்",
+  "Continue Work": "பணியைத் தொடரவும்",
+  "Save all 3 Before photos to enable Continue Work and putting this job on hold.":
+    "தொடரவும் அல்லது வேலையை நிறுத்தி வைக்கவும், முன் படங்கள் 3-ஐயும் சேமிக்கவும்.",
   "Fieldwork progress": "களப்பணி முன்னேற்றம்",
   "{count} of {required} photos uploaded":
     "{required} படங்களில் {count} பதிவேற்றப்பட்டன",
   "GPS location": "GPS இடம்",
+  "GPS Verification": "GPS சரிபார்ப்பு",
+  "Stay within 20 m of the assigned ATM. The server checks your location again when you complete the job.":
+    "ஒதுக்கப்பட்ட ATM-இன் 20 மீட்டருக்குள் இருங்கள். வேலையை முடிக்கும்போது சேவையகம் உங்கள் இடத்தை மீண்டும் சரிபார்க்கும்.",
+  "Assigned ATM": "ஒதுக்கப்பட்ட ATM",
+  "The current GPS completion check requires an ATM target. Branch-only GPS completion is not supported.":
+    "தற்போதைய GPS முடிப்பு சரிபார்ப்புக்கு ATM இலக்கு தேவை. கிளை மட்டும் உள்ள வேலையில் GPS முடிப்பு ஆதரிக்கப்படவில்லை.",
+  "{distance} m": "{distance} மீ",
+  "GPS accuracy": "GPS துல்லியம்",
+  "±{accuracy} m": "±{accuracy} மீ",
+  "Location captured within 20 m. The server will validate again at completion.":
+    "20 மீட்டருக்குள் இடம் பதிவு செய்யப்பட்டது. முடிக்கும்போது சேவையகம் மீண்டும் சரிபார்க்கும்.",
+  "Checking location...": "இடம் சரிபார்க்கப்படுகிறது...",
+  "Stale location": "காலாவதியான இடம்",
+  "Not checked": "சரிபார்க்கப்படவில்லை",
+  "Allow location access when your browser asks, then verify your current location.":
+    "உலாவி கேட்கும்போது இட அணுகலை அனுமதித்து, தற்போதைய இடத்தைச் சரிபார்க்கவும்.",
+  "Retry GPS capture": "GPS-ஐ மீண்டும் பதிவு செய்யவும்",
+  "Verify Location": "இடத்தைச் சரிபார்க்கவும்",
+  "Continue to Before photos": "முன் படிகளுக்குத் தொடரவும்",
   "The server checks your submitted location against the ATM before completing the job.":
     "வேலையை முடிப்பதற்கு முன், நீங்கள் அனுப்பும் இடத்தை ATM இடத்துடன் சரிபார்ப்போம்.",
   "Getting location...": "இடம் பெறப்படுகிறது...",
@@ -1605,10 +1686,29 @@ const employeeTamil: Dictionary = {
   "Submit Current Location for ATM Review":
     "தற்போதைய ATM இடத்தை மதிப்பாய்வுக்கு சமர்ப்பிக்கவும்",
   "Cleaning photos": "சுத்தம் செய்ததற்கான படங்கள்",
+  "Before-Work Photos": "வேலைக்கு முன் படங்கள்",
+  "Capture three clear photos of the full ATM before work begins.":
+    "வேலையைத் தொடங்குவதற்கு முன் முழு ATM-ஐயும் தெளிவாகக் காட்டும் மூன்று படங்களை எடுக்கவும்.",
+  "Capture three clear photos of the Branch work area before work begins.":
+    "வேலையைத் தொடங்குவதற்கு முன் கிளைப் பணிப் பகுதியைத் தெளிவாகக் காட்டும் மூன்று படங்களை எடுக்கவும்.",
+  "Make sure the full ATM is visible in each photo.":
+    "ஒவ்வொரு படத்திலும் முழு ATM தெளிவாகத் தெரிவதை உறுதிசெய்யவும்.",
+  "Make sure the relevant Branch equipment and work area are visible in each photo.":
+    "ஒவ்வொரு படத்திலும் தொடர்புடைய கிளை உபகரணங்களும் பணிப் பகுதியும் தெளிவாகத் தெரிவதை உறுதிசெய்யவும்.",
+  "Before photo progress": "முன் படங்களின் முன்னேற்றம்",
+  "Before photo {number}": "முன் படம் {number}",
+  "Uploaded and saved": "பதிவேற்றிச் சேமிக்கப்பட்டது",
+  "Pending upload": "பதிவேற்றம் நிலுவையில்",
+  "Photo required": "படம் தேவை",
+  "Add a before-work photo": "வேலைக்கு முன் படத்தைச் சேர்க்கவும்",
+  "Replace {type} photo {number}": "{type} படம் {number}-ஐ மாற்றவும்",
+  "All three Before photos are uploaded and saved.":
+    "முன் படங்கள் மூன்றும் பதிவேற்றிச் சேமிக்கப்பட்டன.",
   "Before photos": "முன் படங்கள்",
   "After photos": "பின் படங்கள்",
   "Missing photo evidence": "தேவையான படங்கள்",
   "{count}/{required} saved": "{required}-இல் {count} சேமிக்கப்பட்டது",
+  "{count} of {required} saved": "{required}-இல் {count} சேமிக்கப்பட்டது",
   "{count} selected": "{count} தேர்ந்தெடுக்கப்பட்டது",
   "{type}: {count}/{required} saved; {remaining} remaining":
     "{type}: {required}-இல் {count} சேமிக்கப்பட்டது; மேலும் {remaining} தேவை",

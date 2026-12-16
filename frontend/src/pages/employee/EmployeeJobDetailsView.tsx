@@ -13,7 +13,6 @@ import { useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { getATMDisplayId } from "@/features/atms/atmDisplay.utils";
 import {
   Dialog,
   DialogContent,
@@ -48,6 +47,8 @@ import {
   getEmployeeJobDetailsScreen,
   canLoadEmployeeMaterialUsage,
 } from "@/features/jobs/utils/employeeJobDetails.utils";
+import { getEmployeeJobStatusClassName } from "@/features/jobs/utils/employeeJobs.utils";
+import { getEmployeeJobTargetDetails } from "@/features/jobs/utils/employeeJobTarget.utils";
 import { formatHistoryDetailLines } from "@/features/jobs/utils/formatJobHistoryDetails";
 import { isValidAdditionalWorkersVersion } from "@/features/jobs/utils/additionalWorkers.utils";
 import type {
@@ -110,17 +111,6 @@ function DetailRow({
       </dd>
     </div>
   );
-}
-
-function getStatusVariant(status: JobStatus) {
-  if (status === "REJECTED" || status === "CANCELLED") {
-    return "destructive" as const;
-  }
-  if (status === "PENDING" || status === "ON_HOLD") {
-    return "secondary" as const;
-  }
-  if (status === "CLOSED") return "outline" as const;
-  return "default" as const;
 }
 
 function getScreen(status: JobStatus): EmployeeScreen {
@@ -272,7 +262,7 @@ export default function EmployeeJobDetailsView() {
       ? "This job may have been removed."
       : "The job could not be loaded. Please try again.";
     return (
-      <main className="mx-auto w-full max-w-4xl space-y-4 px-3 pb-8 pt-3 sm:px-5">
+      <main className="mx-auto w-full max-w-3xl space-y-4 px-3 pb-8 pt-3 sm:px-5">
         <Button
           type="button"
           variant="ghost"
@@ -313,6 +303,7 @@ export default function EmployeeJobDetailsView() {
       isValidAdditionalWorkersVersion(refreshed.data.__v);
   };
   const atm = getATM(job);
+  const target = getEmployeeJobTargetDetails(job);
   const complaint =
     typeof job.complaintId === "object" && job.complaintId
       ? job.complaintId
@@ -322,6 +313,7 @@ export default function EmployeeJobDetailsView() {
       ? job.customerId
       : null;
   const screen = getScreen(job.status);
+  const isWorkScreen = screen === "in-progress" || screen === "on-hold";
   const progress = getEmployeeFieldworkProgress(job);
   const priorityLabel = `${job.priority[0].toUpperCase()}${job.priority.slice(1)}`;
   const history = historyQuery.data ?? EMPTY_HISTORY;
@@ -403,7 +395,10 @@ export default function EmployeeJobDetailsView() {
   };
 
   const openFieldwork = () => {
-    document.getElementById("employee-fieldwork")?.scrollIntoView({
+    const workSection =
+      document.getElementById("employee-work-description") ??
+      document.getElementById("employee-fieldwork");
+    workSection?.scrollIntoView({
       behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
         ? "auto"
         : "smooth",
@@ -413,7 +408,7 @@ export default function EmployeeJobDetailsView() {
 
   return (
     <main
-      className={`mx-auto w-full min-w-0 max-w-4xl pb-32 pt-3 ${employeeLanguageClasses(language, "space-y-5 px-3 sm:px-5", "space-y-4 px-3 sm:px-5")}`}
+      className={`mx-auto w-full min-w-0 max-w-3xl pb-32 pt-3 ${employeeLanguageClasses(language, "space-y-5 px-3 sm:px-5", "space-y-4 px-3 sm:px-5")}`}
     >
       <Button
         type="button"
@@ -425,62 +420,111 @@ export default function EmployeeJobDetailsView() {
         {t("Back to Jobs")}
       </Button>
 
-      <header className="min-w-0 space-y-3">
-        <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0 flex-1">
-            <p className="break-words text-xs font-medium text-muted-foreground [overflow-wrap:anywhere]">
-              {t("Job ID")}: {job.jobId}
+      <div
+        className={
+          isWorkScreen
+            ? "min-w-0 space-y-4 rounded-2xl border bg-card p-4 sm:p-5"
+            : "contents"
+        }
+      >
+        <header
+          className={`min-w-0 space-y-3 ${
+            isWorkScreen ? "" : "rounded-xl border bg-card p-4 sm:p-5"
+          }`}
+        >
+          <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="break-words text-xs font-medium text-muted-foreground [overflow-wrap:anywhere]">
+                {t("Job ID")}: {job.jobId}
+              </p>
+              {job.jobNumber && job.jobNumber !== job.jobId && (
+                <p className="mt-1 break-words text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                  {t("Job number")}: {job.jobNumber}
+                </p>
+              )}
+              <h1 className="mt-1 break-words text-2xl font-semibold leading-8 tracking-tight [overflow-wrap:anywhere]">
+                {job.title}
+              </h1>
+            </div>
+            <Badge
+              variant="outline"
+              className={`max-w-full whitespace-normal text-center leading-5 ${getEmployeeJobStatusClassName(job.status)}`}
+            >
+              {employeeJobStatusLabel(job.status, t)}
+            </Badge>
+          </div>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+            <span className="font-medium">
+              {employeeDisplayLabel(formatJobWorkType(job.workType), t)}
+              {job.workType === "ac" && job.acSubType
+                ? ` · ${employeeDisplayLabel(formatAcSubType(job.acSubType), t)}`
+                : ""}
+            </span>
+            <span aria-hidden="true" className="text-muted-foreground">·</span>
+            <span className="capitalize text-muted-foreground">
+              {employeeDisplayLabel(priorityLabel, t)}
+            </span>
+          </div>
+        </header>
+
+        <section
+          className={`min-w-0 space-y-3 ${
+            isWorkScreen
+              ? "border-t border-border pt-4"
+              : "rounded-xl border bg-card p-4 sm:p-5"
+          }`}
+        >
+          <h2 className="flex items-center gap-2 text-base font-semibold">
+            <MapPin className="size-4 shrink-0 text-primary" aria-hidden="true" />
+            {t(target.type === "BRANCH" ? "Branch Information" : "ATM Information")}
+          </h2>
+          <div className="min-w-0 pl-6">
+            <p className="break-words text-sm font-semibold leading-6 [overflow-wrap:anywhere]">
+              {target.type === "BRANCH"
+                ? target.name || target.identity || t("Not available")
+                : target.identity || t("Not available")}
             </p>
-            {job.jobNumber && job.jobNumber !== job.jobId && (
-              <p className="mt-1 break-words text-xs text-muted-foreground [overflow-wrap:anywhere]">
-                {t("Job number")}: {job.jobNumber}
+            {target.type === "BRANCH" &&
+              target.name &&
+              target.identity && (
+                <p className="mt-1 break-words text-sm leading-5 text-muted-foreground [overflow-wrap:anywhere]">
+                  {t("Branch code")}: {target.identity}
+                </p>
+              )}
+            {target.type === "ATM" && target.name && (
+              <p className="mt-1 break-words text-sm leading-5 text-muted-foreground [overflow-wrap:anywhere]">
+                {target.name}
               </p>
             )}
-            <h1 className="mt-1 break-words text-2xl font-semibold leading-8 tracking-tight [overflow-wrap:anywhere]">
-              {job.title}
-            </h1>
+            {(target.address || target.city || target.bankName) && (
+              <div className="mt-2 space-y-1">
+                {target.address && (
+                  <p className="break-words text-sm leading-5 text-muted-foreground [overflow-wrap:anywhere]">
+                    {target.address}
+                  </p>
+                )}
+                {target.city && (
+                  <p className="break-words text-sm leading-5 text-muted-foreground [overflow-wrap:anywhere]">
+                    {target.city}
+                  </p>
+                )}
+                {target.bankName && (
+                  <p className="break-words text-sm leading-5 text-muted-foreground [overflow-wrap:anywhere]">
+                    {t("Bank")}: {target.bankName}
+                  </p>
+                )}
+              </div>
+            )}
           </div>
-          <Badge
-            variant={getStatusVariant(job.status)}
-            className="max-w-full whitespace-normal text-center leading-5"
-          >
-            {employeeJobStatusLabel(job.status, t)}
-          </Badge>
-        </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-          <span className="font-medium">
-            {employeeDisplayLabel(formatJobWorkType(job.workType), t)}
-            {job.workType === "ac" && job.acSubType
-              ? ` · ${employeeDisplayLabel(formatAcSubType(job.acSubType), t)}`
-              : ""}
-          </span>
-          <span aria-hidden="true" className="text-muted-foreground">·</span>
-          <span className="capitalize text-muted-foreground">
-            {employeeDisplayLabel(priorityLabel, t)}
-          </span>
-        </div>
-      </header>
+        </section>
+      </div>
 
-      <section className="min-w-0 border-y border-border py-4">
-        <h2 className="sr-only">{t("ATM Information")}</h2>
-        <p className="flex items-start gap-2 text-sm font-semibold leading-6">
-          <MapPin className="mt-1 size-4 shrink-0 text-primary" aria-hidden="true" />
-          <span className="min-w-0 break-words [overflow-wrap:anywhere]">
-            {getATMDisplayId(atm) || t("Not available")}
-            {atm?.locationName ? ` · ${atm.locationName}` : ""}
-          </span>
-        </p>
-        {(atm?.address || atm?.bank) && (
-          <p className="mt-1 break-words pl-6 text-sm leading-6 text-muted-foreground [overflow-wrap:anywhere]">
-            {[atm?.address, atm?.bank].filter(Boolean).join(" · ")}
-          </p>
-        )}
-      </section>
-
-      <EmployeeAdditionalWorkersSection
-        job={job}
-        onRefreshLatest={refreshAdditionalWorkersJob}
-      />
+      {screen !== "in-progress" && (
+        <EmployeeAdditionalWorkersSection
+          job={job}
+          onRefreshLatest={refreshAdditionalWorkersJob}
+        />
+      )}
 
       {screen === "in-progress" && (
         <section aria-labelledby="employee-evidence-progress" className="space-y-2">
@@ -521,7 +565,7 @@ export default function EmployeeJobDetailsView() {
       )}
 
       {screen === "on-hold" && (
-        <section className="space-y-3 border-l-2 border-amber-500 pl-4">
+        <section className="space-y-4 rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4 sm:p-5">
           <p className="flex items-center gap-2 text-sm font-semibold">
             <Pause className="size-4 shrink-0" aria-hidden="true" />
             {t("Hold Reason")}
@@ -552,7 +596,7 @@ export default function EmployeeJobDetailsView() {
               </p>
             </div>
           )}
-          <div className="space-y-1 text-sm text-muted-foreground">
+          <div className="space-y-1 rounded-xl bg-background/70 p-3 text-sm text-muted-foreground">
             <p className="font-medium">{t("Remaining work")}</p>
             <p>
               {t("Before photos")}: {progress.before}/
@@ -568,7 +612,7 @@ export default function EmployeeJobDetailsView() {
       )}
 
       {job.description && screen !== "in-progress" && (
-        <section className="space-y-2">
+        <section className="space-y-2 rounded-xl border bg-card p-4 sm:p-5">
           <h2 className="text-sm font-semibold">{t("Description")}</h2>
           <p className="whitespace-pre-wrap break-words text-sm leading-6 text-muted-foreground [overflow-wrap:anywhere]">
             {job.description}
@@ -577,7 +621,7 @@ export default function EmployeeJobDetailsView() {
       )}
 
       {(complaint || screen === "accepted") && screen !== "in-progress" && (
-        <section className="space-y-2 border-t border-border pt-4">
+        <section className="space-y-2 rounded-xl border bg-card p-4 sm:p-5">
           <h2 className="text-sm font-semibold">{t("Complaint")}</h2>
           {complaint?.complaintNumber && (
             <p className="text-xs text-muted-foreground">
@@ -606,10 +650,10 @@ export default function EmployeeJobDetailsView() {
             onPendingSelectionChange={setHasPendingSelections}
             workDescription={
               job.description || complaint ? (
-                <section className="space-y-4 border-t border-border pt-4">
+                <section className="space-y-4">
                   {job.description && (
                     <div className="space-y-2">
-                      <h2 className="text-sm font-semibold">{t("Description")}</h2>
+                      <h3 className="text-sm font-semibold">{t("Description")}</h3>
                       <p className="whitespace-pre-wrap break-words text-sm leading-6 text-muted-foreground [overflow-wrap:anywhere]">
                         {job.description}
                       </p>
@@ -617,7 +661,7 @@ export default function EmployeeJobDetailsView() {
                   )}
                   {complaint && (
                     <div className="space-y-2">
-                      <h2 className="text-sm font-semibold">{t("Complaint")}</h2>
+                      <h3 className="text-sm font-semibold">{t("Complaint")}</h3>
                       {complaint.title && (
                         <p className="text-sm font-medium">{complaint.title}</p>
                       )}
@@ -630,6 +674,12 @@ export default function EmployeeJobDetailsView() {
                   )}
                 </section>
               ) : null
+            }
+            additionalWorkers={
+              <EmployeeAdditionalWorkersSection
+                job={job}
+                onRefreshLatest={refreshAdditionalWorkersJob}
+              />
             }
             materials={
               <EmployeeMaterialUsageSection
@@ -1020,12 +1070,13 @@ export default function EmployeeJobDetailsView() {
       </details>
 
       {screen !== "other" && (
-        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-background/95 p-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] backdrop-blur">
-          <div className="mx-auto w-full max-w-4xl">
+        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-background p-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]">
+          <div className="mx-auto w-full max-w-3xl">
             {(screen === "assigned" || screen === "accepted") && (
               <Button
                 type="button"
                 className={`min-h-12 w-full whitespace-normal ${employeeLanguageClasses(language, "", "h-auto leading-5")}`}
+                aria-busy={screen === "assigned" ? acceptMutation.isPending : startMutation.isPending}
                 disabled={mutationPending}
                 onClick={() =>
                   screen === "assigned"
@@ -1040,13 +1091,22 @@ export default function EmployeeJobDetailsView() {
                 ) : (
                   <Play aria-hidden="true" />
                 )}
-                {t(screen === "assigned" ? "Accept Job" : "Start Job")}
+                {t(
+                  screen === "assigned"
+                    ? acceptMutation.isPending
+                      ? "Accepting..."
+                      : "Accept Job"
+                    : startMutation.isPending
+                      ? "Starting..."
+                      : "Start Job",
+                )}
               </Button>
             )}
             {screen === "on-hold" && (
               <Button
                 type="button"
                 className={`min-h-12 w-full whitespace-normal ${employeeLanguageClasses(language, "", "h-auto leading-5")}`}
+                aria-busy={startMutation.isPending}
                 disabled={mutationPending}
                 onClick={() =>
                   runLifecycleAction(startMutation, "Job resumed.")
@@ -1057,23 +1117,35 @@ export default function EmployeeJobDetailsView() {
                 ) : (
                   <Play aria-hidden="true" />
                 )}
-                {t("Resume Job")}
+                {t(startMutation.isPending ? "Resuming..." : "Resume Job")}
               </Button>
             )}
             {screen === "in-progress" && (
               <div className="space-y-2">
                 {progress.before < EMPLOYEE_REQUIRED_PHOTOS_PER_TYPE && (
-                  <p className="text-center text-xs text-muted-foreground">
-                    {t("Upload all 3 Before photos to enable putting this job on hold.")}
+                  <p
+                    id="employee-before-photo-requirement"
+                    className="text-center text-xs leading-5 text-muted-foreground"
+                  >
+                    {t("Save all 3 Before photos to enable Continue Work and putting this job on hold.")}
                   </p>
                 )}
                 <div className="grid min-w-0 grid-cols-2 gap-2">
                   <Button
                     type="button"
                     className="min-h-12 min-w-0 whitespace-normal px-2 leading-5"
+                    disabled={
+                      mutationPending ||
+                      progress.before < EMPLOYEE_REQUIRED_PHOTOS_PER_TYPE
+                    }
+                    aria-describedby={
+                      progress.before < EMPLOYEE_REQUIRED_PHOTOS_PER_TYPE
+                        ? "employee-before-photo-requirement"
+                        : undefined
+                    }
                     onClick={openFieldwork}
                   >
-                    {t("Continue fieldwork")}
+                    {t("Continue Work")}
                   </Button>
                   <Button
                     type="button"

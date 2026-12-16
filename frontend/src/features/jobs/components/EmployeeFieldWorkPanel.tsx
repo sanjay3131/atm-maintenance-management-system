@@ -73,6 +73,11 @@ import {
   withPhotoUploadLock,
   type PhotoUploadQueueStatus,
 } from "../utils/photoUploadQueue";
+import {
+  getGpsCaptureFreshness,
+  isGpsCaptureFresh,
+  GPS_CAPTURE_MAX_AGE_MS,
+} from "../utils/gpsFreshness.utils";
 
 const REQUIRED_PHOTOS_PER_TYPE = EMPLOYEE_REQUIRED_PHOTOS_PER_TYPE;
 const MAX_PHOTOS_PER_TYPE = 3;
@@ -293,11 +298,162 @@ function PendingPhotoCard({
   );
 }
 
+function BeforePhotoSlot({
+  number,
+  photo,
+  pendingPhoto,
+  pendingStatus = "idle",
+  progress,
+  disabled,
+  onRemove,
+  onReplace,
+  t,
+}: {
+  number: number;
+  photo?: JobPhoto;
+  pendingPhoto?: PendingPhoto;
+  pendingStatus?: PendingUploadStatus;
+  progress?: number;
+  disabled: boolean;
+  onRemove?: () => void;
+  onReplace?: () => void;
+  t: ReturnType<typeof useEmployeeLanguage>["t"];
+}) {
+  const label = t("Before photo {number}", { number });
+  const image = photo?.thumbnailUrl || photo?.url || pendingPhoto?.previewUrl;
+
+  return (
+    <li
+      className={`@container min-w-0 list-none overflow-hidden rounded-xl border bg-card ${
+        photo
+          ? "border-emerald-600/30"
+          : pendingPhoto
+            ? "border-primary/30"
+            : "border-dashed"
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2 px-3 py-2">
+        <h3 className="min-w-0 break-words text-sm font-semibold [overflow-wrap:anywhere]">
+          {label}
+        </h3>
+        <span
+          className={`shrink-0 rounded-full px-2 py-1 text-xs font-medium ${
+            photo
+              ? "bg-emerald-600/10 text-emerald-800 dark:text-emerald-300"
+              : pendingPhoto
+                ? "bg-primary/10 text-primary"
+                : "bg-muted text-muted-foreground"
+          }`}
+          role="status"
+        >
+          {photo
+            ? t("Uploaded and saved")
+            : pendingPhoto
+              ? t("Pending upload")
+              : t("Photo required")}
+        </span>
+      </div>
+
+      {image ? (
+        <img
+          src={image}
+          alt={t("{type} photo {number}", {
+            type: t("Before"),
+            number,
+          })}
+          className="aspect-[4/3] w-full bg-muted object-cover"
+        />
+      ) : (
+        <div className="flex aspect-[4/3] flex-col items-center justify-center gap-2 bg-muted/40 px-3 text-center text-sm text-muted-foreground">
+          <ImagePlus className="size-6" aria-hidden="true" />
+          <span>{t("Add a before-work photo")}</span>
+        </div>
+      )}
+
+      {pendingPhoto && (
+        <div className="space-y-2 p-3">
+          <p className="truncate text-xs text-muted-foreground">
+            {pendingPhoto.file.name}
+          </p>
+          {pendingStatus === "uploading" && (
+            <p className="text-xs font-medium" role="status" aria-live="polite">
+              {t("Uploading...")}
+              {progress !== undefined ? ` ${progress}%` : ""}
+            </p>
+          )}
+          {pendingStatus === "failed" && (
+            <p className="text-xs font-medium text-destructive" role="status">
+              {t("Upload failed and can be retried.")}
+            </p>
+          )}
+          {pendingStatus === "verification" && (
+            <p className="text-xs font-medium text-amber-700 dark:text-amber-300" role="status">
+              {t("Photo upload requires verification before retrying.")}
+            </p>
+          )}
+          {pendingStatus === "finalization-pending" && (
+            <p className="text-xs font-medium text-amber-700 dark:text-amber-300" role="status">
+              {t("Uploaded; finalization is pending.")}
+            </p>
+          )}
+          {pendingStatus === "uploading" && progress !== undefined && (
+            <div
+              className="h-2 overflow-hidden rounded-full bg-muted"
+              role="progressbar"
+              aria-label={t("Uploading {progress}%", { progress })}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={progress}
+            >
+              <div
+                className="h-full rounded-full bg-primary transition-[width]"
+                style={{ width: `${progress}%` }}
+              />
+            </div>
+          )}
+          <div className="grid grid-cols-1 gap-2 @min-[15rem]:grid-cols-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="min-h-11 w-full min-w-0 whitespace-normal px-2 text-xs leading-4"
+              aria-label={t("Replace {type} photo {number}", {
+                type: t("Before"),
+                number,
+              })}
+              disabled={disabled}
+              onClick={onReplace}
+            >
+              <Replace aria-hidden="true" />
+              {t("Replace")}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="min-h-11 w-full min-w-0 whitespace-normal px-2 text-xs leading-4"
+              aria-label={t("Remove {filename}", {
+                filename: pendingPhoto.file.name,
+              })}
+              disabled={disabled}
+              onClick={onRemove}
+            >
+              <Trash2 aria-hidden="true" />
+              {t("Remove")}
+            </Button>
+          </div>
+        </div>
+      )}
+    </li>
+  );
+}
+
 interface EmployeeFieldWorkPanelProps {
   job: Job;
   resetCompletionContextOnJobChange?: boolean;
   workDescription?: ReactNode;
   materials?: ReactNode;
+  additionalWorkers?: ReactNode;
   onPendingSelectionChange?: (hasPendingSelection: boolean) => void;
 }
 
@@ -306,12 +462,14 @@ export default function EmployeeFieldWorkPanel({
   resetCompletionContextOnJobChange = false,
   workDescription,
   materials,
+  additionalWorkers,
   onPendingSelectionChange,
 }: EmployeeFieldWorkPanelProps) {
   const { t, language } = useEmployeeLanguage();
   const queryClient = useQueryClient();
   const reducedMotion = useReducedMotion();
   const [gps, setGps] = useState<GpsPosition | null>(null);
+  const [, setGpsFreshnessTick] = useState(0);
   const [gpsError, setGpsError] = useState("");
   const [isLocating, setIsLocating] = useState(false);
   const [selectedPhotos, setSelectedPhotos] =
@@ -352,7 +510,7 @@ export default function EmployeeFieldWorkPanel({
   >(null);
   const gpsCaptureJobIdRef = useRef(job._id);
   const [expandedStep, setExpandedStep] = useState<
-    "location" | "before" | "after" | "review" | null
+    "before" | "after" | "review" | null
   >("before");
   const cameraInputRefs = useRef<Record<JobPhotoType, HTMLInputElement | null>>(
     { before: null, after: null },
@@ -404,6 +562,24 @@ export default function EmployeeFieldWorkPanel({
     setOutsourcedCleanerName("");
     setCleanerValidationError(null);
   }, [job._id, resetCompletionContextOnJobChange]);
+
+  useEffect(() => {
+    if (!gps) return;
+    const freshness = getGpsCaptureFreshness(gps.capturedAtMs);
+    if (freshness !== "fresh") return;
+
+    const timeUntilStale =
+      gps.capturedAtMs + GPS_CAPTURE_MAX_AGE_MS - Date.now() + 1;
+    const timeout = window.setTimeout(
+      () => setGpsFreshnessTick((tick) => tick + 1),
+      Math.max(0, timeUntilStale),
+    );
+    return () => window.clearTimeout(timeout);
+  }, [gps]);
+
+  const gpsFreshness = gps
+    ? getGpsCaptureFreshness(gps.capturedAtMs)
+    : "invalid";
 
   useEffect(() => {
     let active = true;
@@ -502,6 +678,7 @@ export default function EmployeeFieldWorkPanel({
   }, [finalizePendingIntent, job._id, pendingIntentRecords]);
 
   const atm = typeof job.atmId === "object" && job.atmId ? job.atmId : null;
+  const isBranchJob = job.targetType === "BRANCH";
   const isCleaningJob =
     job.recurringMaintenance?.source === "RECURRING" &&
     (job.recurringMaintenance.maintenanceType === "DAILY_CLEANING" ||
@@ -544,6 +721,8 @@ export default function EmployeeFieldWorkPanel({
   const withinRadius = distance !== null && distance <= 20;
   const canComplete = Boolean(
     gps &&
+    gpsFreshness === "fresh" &&
+    isGpsCaptureFresh(gps.capturedAtMs) &&
     hasAtmCoordinates &&
     withinRadius &&
     evidenceComplete &&
@@ -746,15 +925,8 @@ export default function EmployeeFieldWorkPanel({
           latitude: position.coords.latitude,
           longitude: position.coords.longitude,
           accuracy: position.coords.accuracy,
-          capturedAtMs: Date.now(),
+          capturedAtMs: position.timestamp,
         });
-        setExpandedStep(
-          persistedCounts.before < REQUIRED_PHOTOS_PER_TYPE
-            ? "before"
-            : persistedCounts.after < REQUIRED_PHOTOS_PER_TYPE
-              ? "after"
-              : "review",
-        );
         setIsLocating(false);
       },
       (error) => {
@@ -988,7 +1160,14 @@ export default function EmployeeFieldWorkPanel({
   };
 
   const completeJob = () => {
-    if (!gps || !canComplete || completeMutation.isPending) return;
+    if (
+      !gps ||
+      !isGpsCaptureFresh(gps.capturedAtMs) ||
+      !canComplete ||
+      completeMutation.isPending
+    ) {
+      return;
+    }
     if (isCleaningJob && !actualCleanerType) {
       setCleanerValidationError("type");
       return;
@@ -1228,6 +1407,247 @@ export default function EmployeeFieldWorkPanel({
     );
   };
 
+  const renderBeforePhotoStep = () => {
+    const type = "before";
+    const selected = selectedPhotos.before;
+    const persistedPhotos = (job.beforePhotos ?? []).filter(
+      (photo): photo is JobPhoto =>
+        Boolean(
+          photo &&
+            photo.photoType === "before" &&
+            typeof photo.url === "string" &&
+            photo.url.length > 0,
+        ),
+    );
+    const persistedCount = persistedCounts.before;
+    const canSelectMore =
+      persistedCount + selected.length < MAX_PHOTOS_PER_TYPE;
+    const currentUpload = activeUpload?.photoType === type;
+    const pickerLabel = t("Before");
+
+    return (
+      <section
+        id="employee-before-photos"
+        aria-labelledby="employee-before-photos-title"
+        className="scroll-mt-24 space-y-4 rounded-2xl border bg-card p-4 sm:p-6"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 space-y-1">
+            <h2
+              id="employee-before-photos-title"
+              className="text-lg font-semibold"
+            >
+              {t("Before-Work Photos")}
+            </h2>
+            <p className="break-words text-sm leading-6 text-muted-foreground [overflow-wrap:anywhere]">
+              {isBranchJob
+                ? t(
+                    "Capture three clear photos of the Branch work area before work begins.",
+                  )
+                : t(
+                    "Capture three clear photos of the full ATM before work begins.",
+                  )}
+            </p>
+          </div>
+          <span className="shrink-0 rounded-full bg-primary/10 px-3 py-1.5 text-sm font-semibold tabular-nums text-primary">
+            {t("{count} of {required} saved", {
+              count: Math.min(REQUIRED_PHOTOS_PER_TYPE, persistedCount),
+              required: REQUIRED_PHOTOS_PER_TYPE,
+            })}
+          </span>
+        </div>
+
+        <div
+          className="h-2 overflow-hidden rounded-full bg-muted"
+          role="progressbar"
+          aria-label={t("Before photo progress")}
+          aria-valuemin={0}
+          aria-valuemax={REQUIRED_PHOTOS_PER_TYPE}
+          aria-valuenow={Math.min(REQUIRED_PHOTOS_PER_TYPE, persistedCount)}
+        >
+          <div
+            className="h-full rounded-full bg-primary transition-[width]"
+            style={{
+              width: `${Math.min(100, (persistedCount / REQUIRED_PHOTOS_PER_TYPE) * 100)}%`,
+            }}
+          />
+        </div>
+
+        <p className="rounded-xl bg-primary/5 p-3 text-sm leading-6 text-foreground">
+          {isBranchJob
+            ? t(
+                "Make sure the relevant Branch equipment and work area are visible in each photo.",
+              )
+            : t("Make sure the full ATM is visible in each photo.")}
+        </p>
+
+        {persistedCount < REQUIRED_PHOTOS_PER_TYPE && (
+          <>
+            <input
+              ref={(node) => {
+                cameraInputRefs.current.before = node;
+              }}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              multiple
+              className="sr-only"
+              aria-label={t("Take {type} photo", { type: pickerLabel })}
+              disabled={!canSelectMore || isUploading || isPreparing}
+              onChange={(event) => handleFileSelection(type, event)}
+            />
+            <input
+              ref={(node) => {
+                pickerInputRefs.current.before = node;
+              }}
+              type="file"
+              accept="image/*"
+              multiple
+              className="sr-only"
+              aria-label={t("Choose {type} photos", { type: pickerLabel })}
+              disabled={!canSelectMore || isUploading || isPreparing}
+              onChange={(event) => handleFileSelection(type, event)}
+            />
+            <input
+              ref={(node) => {
+                replaceInputRefs.current.before = node;
+              }}
+              type="file"
+              accept="image/*"
+              className="sr-only"
+              aria-label={t("Replace a selected {type} photo", {
+                type: pickerLabel,
+              })}
+              disabled={isUploading || isPreparing}
+              onChange={(event) => handleFileSelection(type, event, true)}
+            />
+            <div className="flex flex-col gap-2 min-[480px]:flex-row">
+              <Button
+                type="button"
+                variant="outline"
+                className={employeeLanguageClasses(
+                  language,
+                  "min-h-11 w-full min-[480px]:w-auto",
+                  "min-h-11 h-auto w-full whitespace-normal py-3 leading-5 min-[480px]:w-auto",
+                )}
+                disabled={!canSelectMore || isUploading || isPreparing}
+                onClick={() => cameraInputRefs.current.before?.click()}
+              >
+                <Camera aria-hidden="true" />
+                {t("Take photo")}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                className={employeeLanguageClasses(
+                  language,
+                  "min-h-11 w-full min-[480px]:w-auto",
+                  "min-h-11 h-auto w-full whitespace-normal py-3 leading-5 min-[480px]:w-auto",
+                )}
+                disabled={!canSelectMore || isUploading || isPreparing}
+                onClick={() => pickerInputRefs.current.before?.click()}
+              >
+                <ImagePlus aria-hidden="true" />
+                {t("Choose photos")}
+              </Button>
+            </div>
+          </>
+        )}
+
+        <ul className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 min-[1024px]:grid-cols-3">
+          {Array.from({ length: REQUIRED_PHOTOS_PER_TYPE }, (_, index) => {
+            const savedPhoto = persistedPhotos[index];
+            const pendingPhoto = savedPhoto
+              ? undefined
+              : selected[index - persistedPhotos.length];
+
+            return (
+              <BeforePhotoSlot
+                key={`before-photo-slot-${index + 1}`}
+                number={index + 1}
+                photo={savedPhoto}
+                pendingPhoto={pendingPhoto}
+                pendingStatus={
+                  pendingPhoto
+                    ? pendingUploadStatuses[pendingPhoto.id] ?? "idle"
+                    : "idle"
+                }
+                progress={
+                  pendingPhoto && activeUpload?.photoId === pendingPhoto.id
+                    ? activeUpload.progress
+                    : undefined
+                }
+                disabled={isUploading}
+                onRemove={
+                  pendingPhoto
+                    ? () => removeSelectedPhoto(type, pendingPhoto.id)
+                    : undefined
+                }
+                onReplace={
+                  pendingPhoto
+                    ? () => startReplacingPhoto(type, pendingPhoto.id)
+                    : undefined
+                }
+                t={t}
+              />
+            );
+          })}
+        </ul>
+
+        {selected.length > 0 && (
+          <p className="text-sm text-muted-foreground" role="status">
+            {t("Selected photos are previews only. Upload them to save.")}
+          </p>
+        )}
+
+        {preparingPhotoType === type && (
+          <p className="text-sm font-medium" role="status" aria-live="polite">
+            <LoaderCircle className="mr-2 inline size-4 animate-spin" />
+            {t("Preparing {type} photos...", { type: pickerLabel })}
+          </p>
+        )}
+
+        {selected.length > 0 && (
+          <Button
+            type="button"
+            className="min-h-12 w-full whitespace-normal sm:w-auto"
+            disabled={isUploading || isPreparing}
+            aria-busy={currentUpload}
+            onClick={() => void uploadSelectedPhotos(type)}
+          >
+            {currentUpload ? (
+              <LoaderCircle className="animate-spin" aria-hidden="true" />
+            ) : (
+              <Upload aria-hidden="true" />
+            )}
+            {currentUpload
+              ? t("Uploading {type} photos...", { type: pickerLabel })
+              : t("Upload Before Photos")}
+          </Button>
+        )}
+
+        {uploadErrors.before && (
+          <p
+            role="alert"
+            className="break-words text-sm text-destructive [overflow-wrap:anywhere]"
+          >
+            {uploadErrors.before}
+          </p>
+        )}
+        {persistedCount === REQUIRED_PHOTOS_PER_TYPE && (
+          <p
+            className="flex items-center gap-2 rounded-xl bg-emerald-600/10 p-3 text-sm font-medium text-emerald-800 dark:text-emerald-300"
+            role="status"
+            aria-live="polite"
+          >
+            <CircleCheck className="size-5 shrink-0" aria-hidden="true" />
+            {t("All three Before photos are uploaded and saved.")}
+          </p>
+        )}
+      </section>
+    );
+  };
+
   return (
     <Card className="min-w-0 overflow-hidden border-0 shadow-none p-2">
       <CardHeader
@@ -1278,42 +1698,198 @@ export default function EmployeeFieldWorkPanel({
             </ul>
           </div>
         )}
-        <details
-          open={expandedStep === "location"}
-          onToggle={(event) => {
-            if (event.currentTarget.open) setExpandedStep("location");
-            else if (expandedStep === "location") setExpandedStep(null);
-          }}
-          className="border-y border-border"
+        <section
+          id="employee-gps-verification"
+          aria-labelledby="employee-gps-verification-title"
+          className="scroll-mt-24 space-y-4 rounded-2xl border bg-card p-4 sm:p-6"
         >
-          <summary className="flex min-h-12 cursor-pointer items-center justify-between gap-3 py-2 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            <span className="flex items-center gap-2">
-              <MapPin className="size-4 shrink-0" aria-hidden="true" />
-              {t("GPS location")}
+          <div className="flex items-start gap-3">
+            <div className="mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+              <MapPin className="size-5" aria-hidden="true" />
+            </div>
+            <div className="min-w-0 flex-1 space-y-1">
+              <h2
+                id="employee-gps-verification-title"
+                className="text-lg font-semibold"
+              >
+                {t("GPS Verification")}
+              </h2>
+              <p className="break-words text-sm leading-6 text-muted-foreground [overflow-wrap:anywhere]">
+                {t(
+                  "Stay within 20 m of the assigned ATM. The server checks your location again when you complete the job.",
+                )}
+              </p>
+            </div>
+            <span
+              className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${
+                gps && gpsFreshness === "fresh" && withinRadius
+                  ? "bg-emerald-600/10 text-emerald-800 dark:text-emerald-300"
+                  : gps && gpsFreshness === "fresh" && distance !== null
+                    ? "bg-destructive/10 text-destructive"
+                    : gpsFreshness === "stale"
+                      ? "bg-amber-500/10 text-amber-900 dark:text-amber-200"
+                    : "bg-muted text-muted-foreground"
+              }`}
+              role="status"
+            >
+              {gps && gpsFreshness === "fresh" && withinRadius
+                ? t("Within 20 m")
+                : gps && gpsFreshness === "fresh" && distance !== null
+                  ? t("Outside 20 m")
+                  : gpsFreshness === "stale"
+                    ? t("Stale location")
+                    : isLocating
+                      ? t("Checking location...")
+                      : t("Not checked")}
             </span>
-            {gps && withinRadius && (
-              <Check
-                className="size-4 shrink-0 text-emerald-700 dark:text-emerald-300"
-                aria-label={t("Validated")}
-              />
-            )}
-          </summary>
-          <div className="space-y-3 pb-4 pt-2">
-            <p className="break-words text-sm leading-6 text-muted-foreground [overflow-wrap:anywhere]">
+          </div>
+
+          {atm && (
+            <div className="rounded-xl bg-foreground px-4 py-3 text-background">
+              <p className="text-xs font-medium opacity-75">
+                {t("Assigned ATM")}
+              </p>
+              <p className="mt-1 break-words text-base font-semibold [overflow-wrap:anywhere]">
+                {atm.clientAtmId || atm.atmId || atm.locationName || t("Not available")}
+              </p>
+              {(atm.locationName || atm.bank || atm.address) && (
+                <p className="mt-1 break-words text-sm opacity-80 [overflow-wrap:anywhere]">
+                  {[atm.locationName, atm.bank, atm.address]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </p>
+              )}
+            </div>
+          )}
+
+          {isBranchJob ? (
+            <p
+              className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 text-sm leading-6"
+              role="status"
+            >
               {t(
-                "The server checks your submitted location against the ATM before completing the job.",
+                "The current GPS completion check requires an ATM target. Branch-only GPS completion is not supported.",
               )}
             </p>
+          ) : !hasAtmCoordinates ? (
+            <p
+              className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 text-sm leading-6"
+              role="status"
+            >
+              {t(
+                "ATM location is not configured. Acquire your current location and submit it for Admin or SuperAdmin approval before completing this job.",
+              )}
+            </p>
+          ) : null}
+
+          {gps && (
+            <dl className="grid gap-3 sm:grid-cols-2">
+              <div className="rounded-xl bg-muted/50 p-3">
+                <dt className="text-sm text-muted-foreground">
+                  {t("Distance from ATM")}
+                </dt>
+                <dd
+                  className={`mt-1 text-lg font-semibold tabular-nums ${
+                    gpsFreshness === "fresh" && distance !== null && withinRadius
+                      ? "text-emerald-700 dark:text-emerald-300"
+                      : gpsFreshness === "fresh" && distance !== null
+                        ? "text-destructive"
+                        : ""
+                  }`}
+                >
+                  {distance !== null
+                    ? t("{distance} m", { distance })
+                    : t("Not available")}
+                </dd>
+              </div>
+              <div className="rounded-xl bg-muted/50 p-3">
+                <dt className="text-sm text-muted-foreground">
+                  {t("GPS accuracy")}
+                </dt>
+                <dd className="mt-1 text-lg font-semibold tabular-nums">
+                  {t("±{accuracy} m", { accuracy: Math.round(gps.accuracy) })}
+                </dd>
+              </div>
+            </dl>
+          )}
+
+          {gps && gpsFreshness === "fresh" && withinRadius && (
+            <p
+              className="flex items-start gap-2 rounded-xl bg-emerald-600/10 p-3 text-sm leading-6 text-emerald-800 dark:text-emerald-300"
+              role="status"
+              aria-live="polite"
+            >
+              <CircleCheck className="mt-0.5 size-5 shrink-0" aria-hidden="true" />
+              <span>
+                {t("Location captured within 20 m. The server will validate again at completion.")}
+              </span>
+            </p>
+          )}
+          {gps &&
+            gpsFreshness === "fresh" &&
+            distance !== null &&
+            !withinRadius && (
+            <p
+              className="rounded-xl bg-destructive/10 p-3 text-sm leading-6 text-destructive"
+              role="alert"
+            >
+              {t("Move within 20 m of the ATM and refresh your location to continue.")}
+            </p>
+          )}
+          {gps && gpsFreshness === "stale" && (
+            <p
+              className="rounded-xl bg-amber-500/10 p-3 text-sm leading-6 text-amber-900 dark:text-amber-200"
+              role="alert"
+              aria-live="assertive"
+            >
+              {t(
+                "GPS location is older than 2 minutes. Capture GPS again before completing the job.",
+              )}
+            </p>
+          )}
+          {gps && gpsFreshness === "invalid" && (
+            <p
+              className="rounded-xl bg-destructive/10 p-3 text-sm leading-6 text-destructive"
+              role="alert"
+            >
+              {t(
+                "GPS capture timestamp is invalid. Capture GPS again before completing the job.",
+              )}
+            </p>
+          )}
+          {gps && gps.accuracy > 20 && (
+            <p className="text-sm leading-6 text-muted-foreground">
+              {t(
+                "GPS accuracy is low. Retry from a location with a clearer signal if possible.",
+              )}
+            </p>
+          )}
+          {gpsError && (
+            <p
+              role="alert"
+              className="rounded-xl bg-destructive/10 p-3 text-sm leading-6 text-destructive [overflow-wrap:anywhere]"
+            >
+              {gpsError}
+            </p>
+          )}
+
+          {!gps && !gpsError && (
+            <p className="rounded-xl bg-primary/5 p-3 text-sm leading-6">
+              {t("Allow location access when your browser asks, then verify your current location.")}
+            </p>
+          )}
+
+          <div className="flex flex-col gap-2 min-[480px]:flex-row">
             <Button
               type="button"
-              variant="outline"
               className={employeeLanguageClasses(
                 language,
-                "min-h-11 w-full sm:w-auto",
-                "min-h-11 h-auto w-full whitespace-normal py-3 leading-5 sm:w-auto",
+                "min-h-12 w-full min-[480px]:w-auto",
+                "min-h-12 h-auto w-full whitespace-normal py-3 leading-5 min-[480px]:w-auto",
               )}
               onClick={acquireLocation}
               disabled={isLocating || locationRequestMutation.isPending}
+              aria-busy={isLocating}
             >
               {isLocating ? (
                 <LoaderCircle className="animate-spin" />
@@ -1321,72 +1897,50 @@ export default function EmployeeFieldWorkPanel({
                 <MapPin />
               )}
               {isLocating
-                ? t("Getting location...")
+                ? t("Checking location...")
                 : gps
-                  ? t("Refresh location")
-                  : t("Get current location")}
+                  ? t("Retry GPS capture")
+                  : t("Verify Location")}
             </Button>
-            {gpsError && (
-              <p
-                role="alert"
-                className="break-words text-sm leading-6 text-destructive [overflow-wrap:anywhere]"
-              >
-                {gpsError}
-              </p>
-            )}
-            {!hasAtmCoordinates && (
-              <p
-                role="status"
-                className="break-words text-sm leading-6 text-destructive [overflow-wrap:anywhere]"
-              >
-                {t(
-                  "ATM location is not configured. Acquire your current location and submit it for Admin or SuperAdmin approval before completing this job.",
-                )}
-              </p>
-            )}
-            {gps && (
-              <div
-                className="min-w-0 break-words bg-muted/40 p-3 text-sm"
-                role="status"
-              >
-                <p className="break-words leading-6 [overflow-wrap:anywhere]">
-                  {t("Location acquired · accuracy ±{accuracy} m", {
-                    accuracy: Math.round(gps.accuracy),
-                  })}
-                </p>
-                {distance !== null && (
-                  <p
-                    className={
-                      withinRadius
-                        ? "mt-1 font-medium text-emerald-700 dark:text-emerald-300"
-                        : "mt-1 font-medium text-destructive"
-                    }
-                  >
-                    {distance} m from ATM ·{" "}
-                    {t(withinRadius ? "Within 20 m" : "Outside 20 m")}
-                  </p>
-                )}
-                {gps.accuracy > 20 && (
-                  <p className="mt-1 text-muted-foreground">
-                    {t(
-                      "GPS accuracy is low. Retry from a location with a clearer signal if possible.",
-                    )}
-                  </p>
-                )}
-                {atm &&
-                  canSubmitEmployeeATMLocationRequest(atm) &&
-                  !isAcceptableATMLocationRequestAccuracy(gps.accuracy) && (
-                    <p className="mt-1 text-destructive" role="alert">
-                      {t(
-                        "GPS accuracy must be 50 meters or better. Retry GPS capture in a clearer area before submitting the location request.",
-                      )}
-                    </p>
-                  )}
-              </div>
-            )}
-            {atm && canSubmitEmployeeATMLocationRequest(atm) && gps && (
+            {gps &&
+              gpsFreshness === "fresh" &&
+              isGpsCaptureFresh(gps.capturedAtMs) &&
+              withinRadius &&
+              !isBranchJob && (
               <Button
                 type="button"
+                variant="outline"
+                className="min-h-12 w-full whitespace-normal min-[480px]:w-auto"
+                onClick={() =>
+                  document
+                    .getElementById("employee-before-photos")
+                    ?.scrollIntoView({
+                      behavior: window.matchMedia(
+                        "(prefers-reduced-motion: reduce)",
+                      ).matches
+                        ? "auto"
+                        : "smooth",
+                      block: "start",
+                    })
+                }
+              >
+                {t("Continue to Before photos")}
+              </Button>
+            )}
+          </div>
+
+          {atm && canSubmitEmployeeATMLocationRequest(atm) && gps && (
+            <div className="space-y-2 border-t pt-4">
+              {!isAcceptableATMLocationRequestAccuracy(gps.accuracy) && (
+                <p className="text-sm text-destructive" role="alert">
+                  {t(
+                    "GPS accuracy must be 50 meters or better. Retry GPS capture in a clearer area before submitting the location request.",
+                  )}
+                </p>
+              )}
+              <Button
+                type="button"
+                variant="outline"
                 className="min-h-11 w-full whitespace-normal sm:w-auto"
                 onClick={submitCurrentLocationForReview}
                 disabled={
@@ -1403,24 +1957,55 @@ export default function EmployeeFieldWorkPanel({
                   ? t("Submitting location request...")
                   : t("Submit Current Location for ATM Review")}
               </Button>
-            )}
-          </div>
-        </details>
-
-        <section aria-label={t("Before photos")}>
-          {renderPhotoSection(photoTypes[0])}
+            </div>
+          )}
         </section>
 
-        {workDescription}
+        {renderBeforePhotoStep()}
 
-        {materials && (
-          <section className="border-y border-border py-3">
-            <h2 className="mb-2 text-sm font-semibold">
-              {t("Materials Used")}
+        <section
+          id="employee-work-description"
+          aria-labelledby="employee-work-description-title"
+          className="scroll-mt-24 space-y-4 rounded-2xl border bg-card p-4 sm:p-6"
+        >
+          <div className="space-y-1">
+            <h2
+              id="employee-work-description-title"
+              className="text-lg font-semibold"
+            >
+              {t("Maintenance in progress")}
             </h2>
-            {materials}
-          </section>
-        )}
+            <p className="text-sm leading-6 text-muted-foreground">
+              {t("Complete the requested work and record anything used.")}
+            </p>
+          </div>
+
+          {workDescription}
+
+          {(materials || additionalWorkers) && (
+            <div className="grid min-w-0 gap-4 lg:grid-cols-2">
+              {materials && (
+                <section
+                  aria-labelledby="employee-materials-title"
+                  className="min-w-0 overflow-hidden rounded-xl border bg-background p-3 sm:p-4"
+                >
+                  <h3
+                    id="employee-materials-title"
+                    className="mb-2 text-base font-semibold"
+                  >
+                    {t("Materials Used")}
+                  </h3>
+                  {materials}
+                </section>
+              )}
+              {additionalWorkers && (
+                <div className="min-w-0 overflow-hidden rounded-xl border bg-background">
+                  {additionalWorkers}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
 
         <section aria-label={t("After photos")}>
           {renderPhotoSection(photoTypes[1])}

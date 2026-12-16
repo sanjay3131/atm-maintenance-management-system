@@ -11,8 +11,10 @@ import {
   getEmployeeJobsPage,
   getEmployeeJobsStatusChange,
   getEmployeeJobsStatusHref,
+  getEmployeeJobStatusClassName,
   parseEmployeeJobStatusFilter,
 } from "../src/features/jobs/utils/employeeJobs.utils.ts";
+import { getEmployeeJobTargetDetails } from "../src/features/jobs/utils/employeeJobTarget.utils.ts";
 
 test("employee layout class helper selects Tamil-only layout classes", () => {
   assert.equal(
@@ -62,6 +64,85 @@ test("changing or clearing the employee job status filter resets pagination", ()
   assert.equal(getEmployeeJobsPage("IN_PROGRESS", null, 2), 1);
 });
 
+test("employee job status styling distinguishes active, completed, and exceptional states", () => {
+  assert.match(getEmployeeJobStatusClassName("IN_PROGRESS"), /bg-primary\/10/);
+  assert.match(getEmployeeJobStatusClassName("COMPLETED"), /bg-emerald-500\/10/);
+  assert.match(getEmployeeJobStatusClassName("CANCELLED"), /bg-destructive\/10/);
+  assert.match(getEmployeeJobStatusClassName("CLOSED"), /bg-muted/);
+});
+
+test("employee job target details use ATM and Branch display data without exposing database IDs", () => {
+  const atm = getEmployeeJobTargetDetails({
+    targetType: "ATM",
+    atmId: {
+      _id: "atm-database-id",
+      atmId: "ATM-104",
+      clientAtmId: "CLIENT-104",
+      locationName: "Central Market",
+      address: "12 Main Road",
+      bank: "Example Bank",
+    },
+  });
+  assert.deepEqual(atm, {
+    type: "ATM",
+    identity: "CLIENT-104",
+    name: "Central Market",
+    address: "12 Main Road",
+    city: null,
+    bankName: "Example Bank",
+  });
+  assert.equal(
+    getEmployeeJobTargetDetails({
+      targetType: "ATM",
+      atmId: "atm-database-id",
+    }).identity,
+    null,
+  );
+
+  const branch = getEmployeeJobTargetDetails({
+    targetType: "BRANCH",
+    branchId: {
+      _id: "branch-database-id",
+      branchCode: "BR-104",
+      branchName: "Central Branch",
+      address: "12 Main Road",
+      city: "Chennai",
+      bankId: "bank-database-id",
+    },
+    branchSnapshot: {
+      branchId: "branch-database-id",
+      branchCode: "BR-104",
+      branchName: "Central Branch",
+      address: "12 Main Road",
+      city: "Chennai",
+      bankId: "bank-database-id",
+      bankName: "Example Bank",
+      locationConfigured: true,
+      capturedAt: "2025-01-01T00:00:00.000Z",
+    },
+  });
+  assert.deepEqual(branch, {
+    type: "BRANCH",
+    identity: "BR-104",
+    name: "Central Branch",
+    address: "12 Main Road",
+    city: "Chennai",
+    bankName: "Example Bank",
+  });
+  assert.equal(JSON.stringify(branch).includes("database-id"), false);
+  assert.deepEqual(
+    getEmployeeJobTargetDetails({ branchId: "branch-database-id" }),
+    {
+      type: "BRANCH",
+      identity: null,
+      name: null,
+      address: null,
+      city: null,
+      bankName: null,
+    },
+  );
+});
+
 test("employee job detail screens follow authoritative job status", () => {
   assert.equal(getEmployeeJobDetailsScreen("ASSIGNED"), "assigned");
   assert.equal(getEmployeeJobDetailsScreen("ACCEPTED"), "accepted");
@@ -72,6 +153,36 @@ test("employee job detail screens follow authoritative job status", () => {
   assert.equal(getEmployeeJobDetailsScreen("APPROVED"), "completed");
   assert.equal(getEmployeeJobDetailsScreen("CLOSED"), "completed");
   assert.equal(getEmployeeJobDetailsScreen("REJECTED"), "other");
+});
+
+test("employee fieldwork progress counts only persisted photos of the matching type", () => {
+  for (const beforeCount of [0, 1, 2, 3]) {
+    const progress = getEmployeeFieldworkProgress({
+      beforePhotos: [
+        ...Array.from({ length: beforeCount }, (_, index) => ({
+          _id: `before-${index}`,
+          photoType: "before",
+          url: `https://photos.example/before-${index}.jpg`,
+        })),
+        {
+          _id: "pending-preview",
+          photoType: "before",
+          thumbnailUrl: "blob:pending-preview",
+        },
+        {
+          _id: "wrong-type",
+          photoType: "after",
+          url: "https://photos.example/after.jpg",
+        },
+      ],
+      afterPhotos: [],
+    });
+
+    assert.equal(progress.before, beforeCount);
+    assert.equal(progress.after, 0);
+    assert.equal(progress.uploaded, beforeCount);
+    assert.equal(progress.required, 6);
+  }
 });
 
 test("does not load employee material history before job acceptance", () => {
