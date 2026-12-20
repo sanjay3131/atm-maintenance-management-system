@@ -163,13 +163,13 @@ export default function EmployeeMaterialUsageSection({
   return (
     <>
       {canRecord && (
-        <Card className="min-w-0 overflow-hidden border-0 shadow-none">
+        <Card className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-none dark:border-slate-800 dark:bg-slate-950/40">
           <CardHeader className={employeeLanguageClasses(language, "p-4 pb-3 sm:p-5 sm:pb-3", "p-3 pb-2 sm:p-4 sm:pb-2")}>
             <CardTitle>{t("Record materials used")}</CardTitle>
           </CardHeader>
           <CardContent className={employeeLanguageClasses(language, "min-w-0 space-y-4 p-4 pt-0 sm:p-5 sm:pt-0", "min-w-0 space-y-3 p-3 pt-0 sm:p-4 sm:pt-0")}>
             <form
-              className={`grid min-w-0 gap-3 rounded-lg bg-muted/30 p-3 sm:p-4 2xl:grid-cols-[minmax(0,1fr)_minmax(8rem,0.4fr)_auto] 2xl:items-end ${employeeLanguageClasses(language, "", "2xl:grid-cols-1")}`}
+              className={`grid min-w-0 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-900/60 sm:p-4 2xl:grid-cols-[minmax(0,1fr)_minmax(8rem,0.4fr)_auto] 2xl:items-end ${employeeLanguageClasses(language, "", "2xl:grid-cols-1")}`}
               onSubmit={recordMaterial}
             >
               <div className="min-w-0 space-y-2">
@@ -337,7 +337,7 @@ export default function EmployeeMaterialUsageSection({
       )}
       {(showUsage ||
         (showEmpty && usageQuery.isSuccess && usageEntries.length === 0)) && (
-        <Card className="min-w-0 overflow-hidden border-0 shadow-none">
+        <Card className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-none dark:border-slate-800 dark:bg-slate-950/40">
           {!hideUsageHeading && (
             <CardHeader className={employeeLanguageClasses(language, "p-4 sm:p-6", "p-3 sm:p-4")}>
               <CardTitle>{t("Materials Used")}</CardTitle>
@@ -346,9 +346,9 @@ export default function EmployeeMaterialUsageSection({
           <CardContent className={employeeLanguageClasses(language, "min-w-0 p-4 pt-0 sm:p-6 sm:pt-0", "min-w-0 p-3 pt-0 sm:p-4 sm:pt-0")}>
             <section aria-label={t("Recorded materials")} aria-live="polite">
               {usageEntries.length === 0 ? (
-                <p className="py-2 text-sm text-muted-foreground">
+                <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-3 py-4 text-center text-sm text-muted-foreground dark:border-slate-700 dark:bg-slate-900/50">
                   {t("No materials have been recorded.")}
-                </p>
+                </div>
               ) : (
                 <ul className="divide-y border-y border-border">
                   {usageEntries.map((entry) => {

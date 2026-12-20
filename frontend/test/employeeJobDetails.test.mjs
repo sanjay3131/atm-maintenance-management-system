@@ -3,8 +3,10 @@ import test from "node:test";
 import {
   canLoadEmployeeMaterialUsage,
   getEmployeeFieldworkProgress,
+  getEmployeeGpsWorkflowStatus,
   getEmployeeJobDetailsScreen,
   getEmployeeMaterialUsageVisibility,
+  getEmployeeWorkflowStages,
 } from "../src/features/jobs/utils/employeeJobDetails.utils.ts";
 import { employeeLanguageClasses } from "../src/features/employee-portal/employeeLanguage.utils.ts";
 import {
@@ -26,6 +28,7 @@ test("employee layout class helper selects Tamil-only layout classes", () => {
     "english-layout",
   );
 });
+
 
 test("employee dashboard status links target supported server-filtered statuses", () => {
   assert.equal(getEmployeeJobsStatusHref(), "/employee/jobs");
@@ -153,6 +156,105 @@ test("employee job detail screens follow authoritative job status", () => {
   assert.equal(getEmployeeJobDetailsScreen("APPROVED"), "completed");
   assert.equal(getEmployeeJobDetailsScreen("CLOSED"), "completed");
   assert.equal(getEmployeeJobDetailsScreen("REJECTED"), "other");
+});
+
+test("employee workflow stages never treat restored GPS flags as fresh evidence", () => {
+  const assigned = getEmployeeWorkflowStages({
+    status: "ASSIGNED",
+    gpsValidated: false,
+    beforePhotos: [],
+    afterPhotos: [],
+  });
+  assert.deepEqual(assigned.map((stage) => stage.state), [
+    "not-started",
+    "not-started",
+    "not-started",
+    "not-started",
+    "not-started",
+    "not-started",
+  ]);
+
+  const inProgress = getEmployeeWorkflowStages({
+    status: "IN_PROGRESS",
+    gpsValidated: true,
+    beforePhotos: [
+      { photoType: "before", url: "before-1" },
+      { photoType: "before", url: "before-2" },
+      { photoType: "before", url: "before-3" },
+    ],
+    afterPhotos: [],
+  });
+  assert.deepEqual(inProgress.map((stage) => stage.state), [
+    "not-started",
+    "completed",
+    "in-progress",
+    "not-started",
+    "not-started",
+    "needs-attention",
+  ]);
+  assert.equal(inProgress[0].id, "gps");
+  assert.equal(inProgress[0].state, "not-started");
+
+  const completed = getEmployeeWorkflowStages({
+    status: "COMPLETED",
+    gpsValidated: true,
+    beforePhotos: [],
+    afterPhotos: [],
+  });
+  assert.ok(completed.every((stage) => stage.state === "completed"));
+});
+
+test("GPS step status preserves ATM distance, freshness, and Branch restrictions", () => {
+  const base = {
+    isBranchJob: false,
+    hasAtmCoordinates: true,
+    hasCapture: true,
+    isFresh: true,
+    distance: 20,
+    isLocating: false,
+    hasError: false,
+  };
+
+  assert.equal(getEmployeeGpsWorkflowStatus(base), "completed");
+  assert.equal(
+    getEmployeeGpsWorkflowStatus({ ...base, distance: 21 }),
+    "needs-attention",
+  );
+  assert.equal(
+    getEmployeeGpsWorkflowStatus({ ...base, isFresh: false }),
+    "needs-attention",
+  );
+  assert.equal(
+    getEmployeeGpsWorkflowStatus({ ...base, distance: null }),
+    "needs-attention",
+  );
+  assert.equal(
+    getEmployeeGpsWorkflowStatus({ ...base, isBranchJob: true }),
+    "needs-attention",
+  );
+  assert.equal(
+    getEmployeeGpsWorkflowStatus({ ...base, hasAtmCoordinates: false }),
+    "needs-attention",
+  );
+  assert.equal(
+    getEmployeeGpsWorkflowStatus({
+      ...base,
+      hasCapture: false,
+      isFresh: false,
+      distance: null,
+      isLocating: true,
+    }),
+    "in-progress",
+  );
+  assert.equal(
+    getEmployeeGpsWorkflowStatus({
+      ...base,
+      hasCapture: false,
+      isFresh: false,
+      distance: null,
+    }),
+    "not-started",
+  );
 });
 
 test("employee fieldwork progress counts only persisted photos of the matching type", () => {

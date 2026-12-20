@@ -14,20 +14,15 @@ const queuePath = new URL(
   "../src/features/jobs/utils/photoUploadQueue.ts",
   import.meta.url,
 );
-const detailsPath = new URL(
-  "../src/pages/employee/EmployeeJobDetailsView.tsx",
-  import.meta.url,
-);
 const i18nPath = new URL(
   "../src/features/employee-portal/i18n.tsx",
   import.meta.url,
 );
 
-const [panel, service, queue, details, i18n] = await Promise.all([
+const [panel, service, queue, i18n] = await Promise.all([
   readFile(panelPath, "utf8"),
   readFile(servicePath, "utf8"),
   readFile(queuePath, "utf8"),
-  readFile(detailsPath, "utf8"),
   readFile(i18nPath, "utf8"),
 ]);
 
@@ -85,11 +80,11 @@ test("successful upload automatically finalizes and preserves retryable pending 
 test("progress is associated with the active pending photo ID", () => {
   assert.match(panel, /photoId: pendingPhoto\.id/);
   assert.match(panel, /current\?\.photoId === pendingPhoto\.id/);
-  assert.match(panel, /activeUpload\?\.photoId === photo\.id/);
+  assert.match(panel, /activeUpload\?\.photoId === pendingPhoto\.id/);
 });
 
 test("uncertain upload outcomes require verification and do not retry automatically", () => {
-  assert.match(panel, /pendingUploadStatuses\[photo\.id\]/);
+  assert.match(panel, /pendingUploadStatuses\[pendingPhoto\.id\]/);
   assert.match(panel, /ambiguous \? "verification" : "failed"/);
   assert.match(panel, /Photo upload response was not confirmed/);
   assert.match(queue, /statuses\[photo\.id\] !== "verification"/);
@@ -131,7 +126,32 @@ test("Before and After uploads share the same independent photo-type flow", () =
   assert.match(panel, /REQUIRED_PHOTOS_PER_TYPE/);
 });
 
-test("before-work screen renders three slots and gates Continue Work on persisted photos", () => {
+test("After Photos is a dedicated visible workflow section with three saved slots", () => {
+  assert.match(panel, /const renderAfterPhotoStep = \(\) =>/);
+  assert.match(panel, /id="employee-after-photos"/);
+  assert.match(panel, /\{t\("After-Work Photos"\)\}/);
+  assert.match(panel, /aria-label=\{t\("After photo progress"\)\}/);
+  assert.match(panel, /Array\.from\(\{\s*length: REQUIRED_PHOTOS_PER_TYPE\s*\}/);
+  assert.match(panel, /<AfterPhotoSlot/);
+  assert.match(panel, /persistedCount === REQUIRED_PHOTOS_PER_TYPE/);
+  assert.match(panel, /All three After photos are uploaded and saved/);
+});
+
+test("Review and completion remain visible and summarize real readiness evidence", () => {
+  assert.match(panel, /t\("Job Completion Review"\)/);
+  assert.match(panel, /t\("GPS evidence"\)/);
+  assert.match(panel, /t\("Materials Used"\)/);
+  assert.match(panel, /t\("Additional Workers"\)/);
+  assert.match(panel, /t\("Completion readiness"\)/);
+  assert.match(panel, /recordedMaterials\.length/);
+  assert.match(panel, /recordedAdditionalWorkers\.length/);
+  assert.match(panel, /disabled=\{\s*!canComplete/);
+  assert.match(panel, /id="employee-job-completion-review-title"/);
+  assert.match(panel, /aria-label=\{t\("Missing requirements"\)\}/);
+  assert.match(panel, /job\.title/);
+});
+
+test("before-work screen renders three slots and gates wizard navigation on persisted photos", () => {
   assert.match(
     panel,
     /Array\.from\(\{\s*length: REQUIRED_PHOTOS_PER_TYPE\s*\}/,
@@ -145,14 +165,13 @@ test("before-work screen renders three slots and gates Continue Work on persiste
     /aria-valuenow=\{Math\.min\(REQUIRED_PHOTOS_PER_TYPE, persistedCount\)\}/,
   );
 
-  const actionIndex = details.indexOf('{t("Continue Work")}');
-  assert.notEqual(actionIndex, -1);
-  const buttonStart = details.lastIndexOf("<Button", actionIndex);
-  const buttonEnd = details.indexOf("</Button>", actionIndex);
-  const continueButton = details.slice(buttonStart, buttonEnd);
   assert.match(
-    continueButton,
-    /disabled=\{\s*mutationPending \|\|\s*progress\.before < EMPLOYEE_REQUIRED_PHOTOS_PER_TYPE/,
+    panel,
+    /stepId !== "before" \|\|\s*persistedCounts\.before >= REQUIRED_PHOTOS_PER_TYPE/,
+  );
+  assert.match(
+    panel,
+    /Save all three Before photos to continue to Perform Work\./,
   );
 });
 

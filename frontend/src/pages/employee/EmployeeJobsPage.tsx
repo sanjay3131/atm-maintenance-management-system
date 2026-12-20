@@ -16,6 +16,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { useAuth } from "@/features/auth/auth-context";
 import { useMyJobs } from "@/features/jobs/hooks/useMyJobs";
 import type {
   JobPriority,
@@ -43,6 +44,11 @@ import {
 const ALL_STATUSES = "ALL";
 const PAGE_SIZE = 10;
 const jobStatuses = EMPLOYEE_JOB_STATUSES;
+const quickStatusFilters = [
+  { value: ALL_STATUSES, label: "All" },
+  { value: "PENDING", label: "Pending" },
+  { value: "IN_PROGRESS", label: "In progress" },
+] as const;
 
 function formatLabel(
   value: string | undefined,
@@ -100,11 +106,11 @@ function getErrorMessage(
 
 function JobsSkeleton({ label }: { label: string }) {
   return (
-    <div className="grid gap-4 lg:grid-cols-2" role="status">
+    <div className="grid gap-4 xl:grid-cols-2" role="status">
       {Array.from({ length: 4 }, (_, index) => (
         <div
           key={index}
-          className="min-h-64 animate-pulse rounded-xl border bg-card motion-reduce:animate-none"
+          className="min-h-64 animate-pulse rounded-2xl border bg-card motion-reduce:animate-none"
         />
       ))}
       <p className="sr-only">{label}</p>
@@ -112,9 +118,76 @@ function JobsSkeleton({ label }: { label: string }) {
   );
 }
 
+function getEmployeeInitials(firstName?: string, lastName?: string) {
+  return [firstName, lastName]
+    .filter((name): name is string => Boolean(name?.trim()))
+    .map((name) => Array.from(name.trim())[0] ?? "")
+    .join("")
+    .slice(0, 2)
+    .toLocaleUpperCase();
+}
+
+function getEmployeeGreetingKey(hour: number) {
+  if (hour < 12) return "Good morning, {name}" as const;
+  if (hour < 18) return "Good afternoon, {name}" as const;
+  return "Good evening, {name}" as const;
+}
+
+function JobsPageHeader({
+  firstName,
+  initials,
+  assignedJobCount,
+  language,
+}: {
+  firstName: string;
+  initials: string;
+  assignedJobCount?: number;
+  language: "ta" | "en";
+}) {
+  const { t } = useEmployeeLanguage();
+  const today = new Date();
+  const dateLabel = today.toLocaleDateString(
+    language === "ta" ? "ta-IN" : "en-IN",
+    { weekday: "long", day: "numeric", month: "long" },
+  );
+
+  return (
+    <header className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+      <div className="min-w-0">
+        <p className="text-sm font-semibold text-primary">{dateLabel}</p>
+        <h1 className="mt-1 min-w-0 break-words text-2xl font-semibold tracking-tight sm:text-3xl [overflow-wrap:anywhere]">
+          {firstName
+            ? t(getEmployeeGreetingKey(today.getHours()), { name: firstName })
+            : t("My Jobs")}
+        </h1>
+      </div>
+      <div className="flex min-w-0 items-center justify-between gap-3 sm:justify-end">
+        {assignedJobCount !== undefined && (
+          <p className="min-w-0 break-words text-sm text-muted-foreground [overflow-wrap:anywhere]">
+            {t("Assigned jobs: {count}", {
+              count: assignedJobCount.toLocaleString(
+                language === "ta" ? "ta-IN" : "en-IN",
+              ),
+            })}
+          </p>
+        )}
+        {initials && (
+          <span
+            aria-hidden="true"
+            className="inline-flex size-11 shrink-0 items-center justify-center rounded-full bg-slate-950 text-sm font-semibold text-white dark:bg-slate-200 dark:text-slate-950"
+          >
+            {initials}
+          </span>
+        )}
+      </div>
+    </header>
+  );
+}
+
 export default function EmployeeJobsPage() {
   const navigate = useNavigate();
   const { t, language } = useEmployeeLanguage();
+  const { user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedStatus = searchParams.get("status");
   const parsedStatus = parseEmployeeJobStatusFilter(requestedStatus);
@@ -136,6 +209,23 @@ export default function EmployeeJobsPage() {
     limit: PAGE_SIZE,
     ...(status !== ALL_STATUSES ? { status } : {}),
   }, !hasInvalidStatus);
+  const jobs = data?.jobs ?? [];
+  const pagination = data?.pagination;
+  const statusCounts = data?.statusCounts ?? {};
+  const assignedJobCount = Object.values(statusCounts).reduce(
+    (total, count) => total + (count ?? 0),
+    0,
+  );
+  const firstName = user?.firstName.trim() ?? "";
+  const initials = getEmployeeInitials(user?.firstName, user?.lastName);
+  const pageHeader = (
+    <JobsPageHeader
+      firstName={firstName}
+      initials={initials}
+      assignedJobCount={data ? assignedJobCount : undefined}
+      language={language}
+    />
+  );
 
   const updateStatus = (nextStatus: JobStatus | typeof ALL_STATUSES) => {
     const change = getEmployeeJobsStatusChange(nextStatus, page);
@@ -155,35 +245,32 @@ export default function EmployeeJobsPage() {
 
   if (hasInvalidStatus) {
     return (
-      <main className={`min-w-0 space-y-4 p-3 sm:p-5 ${employeeLanguageClasses(language, "", "lg:p-6")}`}>
-        <h1 className="text-xl font-semibold tracking-tight">{t("My Jobs")}</h1>
-        <div
-          className="mx-auto flex min-w-0 max-w-7xl flex-col gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950 sm:flex-row sm:items-center sm:justify-between dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-100"
-          role="alert"
-        >
-          <p className="min-w-0 break-words text-sm leading-6">
-            {t("The requested status filter is invalid.")}
-          </p>
-          <Button
-            type="button"
-            variant="outline"
-            className="min-h-11 h-auto whitespace-normal leading-5"
-            onClick={clearStatusFilter}
+      <main
+        className={`min-w-0 text-foreground ${employeeLanguageClasses(language, "px-3 py-3 sm:px-5 sm:py-5 lg:px-8 lg:py-7", "px-2 py-3 sm:px-4 sm:py-5 lg:px-6 lg:py-6")}`}
+      >
+        <div className="mx-auto max-w-6xl min-w-0 space-y-5">
+          {pageHeader}
+          <div
+            className="flex min-w-0 flex-col gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-950 sm:flex-row sm:items-center sm:justify-between dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-100"
+            role="alert"
           >
-            {t("Clear status filter")}
-          </Button>
+            <p className="min-w-0 break-words text-sm leading-6">
+              {t("The requested status filter is invalid.")}
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              className="min-h-11 h-auto whitespace-normal leading-5"
+              onClick={clearStatusFilter}
+            >
+              {t("Clear status filter")}
+            </Button>
+          </div>
         </div>
       </main>
     );
   }
 
-  const jobs = data?.jobs ?? [];
-  const pagination = data?.pagination;
-  const statusCounts = data?.statusCounts ?? {};
-  const assignedJobCount = Object.values(statusCounts).reduce(
-    (total, count) => total + (count ?? 0),
-    0,
-  );
   const searchTerm = search.trim().toLowerCase();
   const visibleJobs = jobs.filter((job) => {
     if (!searchTerm) return true;
@@ -204,10 +291,19 @@ export default function EmployeeJobsPage() {
 
   if (isLoading) {
     return (
-      <main className={`min-w-0 ${employeeLanguageClasses(language, "p-4 sm:p-6 lg:p-8", "p-3 sm:p-5 lg:p-6")}`}>
-        <div className="mx-auto max-w-7xl space-y-4">
-          <h1 className="text-xl font-semibold tracking-tight">{t("My Jobs")}</h1>
-          <div className="h-24 animate-pulse rounded-xl border bg-card motion-reduce:animate-none" />
+      <main
+        className={`min-w-0 text-foreground ${employeeLanguageClasses(language, "px-3 py-3 sm:px-5 sm:py-5 lg:px-8 lg:py-7", "px-2 py-3 sm:px-4 sm:py-5 lg:px-6 lg:py-6")}`}
+      >
+        <div className="mx-auto max-w-6xl min-w-0 space-y-5">
+          {pageHeader}
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-hidden="true">
+            {Array.from({ length: 4 }, (_, index) => (
+              <div
+                key={index}
+                className="h-20 animate-pulse rounded-xl border bg-card motion-reduce:animate-none"
+              />
+            ))}
+          </div>
           <JobsSkeleton label={t("Loading your jobs...")} />
         </div>
       </main>
@@ -216,58 +312,63 @@ export default function EmployeeJobsPage() {
 
   if (isError) {
     return (
-      <main className={`min-w-0 ${employeeLanguageClasses(language, "p-4 sm:p-6", "p-3 sm:p-4")}`}>
-        <div className="mx-auto max-w-7xl">
-          <h1 className="text-xl font-semibold tracking-tight">{t("My Jobs")}</h1>
-        </div>
-        <div className="mx-auto mt-6 max-w-xl rounded-xl border border-destructive/30 bg-card p-5" role="alert">
-          <p className="font-medium text-destructive">
-            {t("Could not load your jobs.")}
-          </p>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {getErrorMessage(error, t("Could not load your jobs."), language, t)}
-          </p>
-          <Button
-            type="button"
-            variant="outline"
-            className="mt-4 min-h-11"
-            onClick={() => void refetch()}
-            disabled={isFetching}
+      <main
+        className={`min-w-0 text-foreground ${employeeLanguageClasses(language, "px-3 py-3 sm:px-5 sm:py-5 lg:px-8 lg:py-7", "px-2 py-3 sm:px-4 sm:py-5 lg:px-6 lg:py-6")}`}
+      >
+        <div className="mx-auto max-w-6xl min-w-0 space-y-5">
+          {pageHeader}
+          <div
+            className="mx-auto w-full max-w-xl rounded-2xl border border-destructive/30 bg-card p-5"
+            role="alert"
           >
-            {isFetching ? t("Retrying...") : t("Retry")}
-          </Button>
+            <p className="font-medium text-destructive">
+              {t("Could not load your jobs.")}
+            </p>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {getErrorMessage(error, t("Could not load your jobs."), language, t)}
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              className="mt-4 min-h-11"
+              onClick={() => void refetch()}
+              disabled={isFetching}
+            >
+              {isFetching ? t("Retrying...") : t("Retry")}
+            </Button>
+          </div>
         </div>
       </main>
     );
   }
 
   return (
-    <main className={`min-w-0 bg-background text-foreground ${employeeLanguageClasses(language, "p-3 sm:p-5 lg:p-8", "p-2 sm:p-4 lg:p-6")}`}>
-      <div className={`mx-auto max-w-7xl min-w-0 ${employeeLanguageClasses(language, "space-y-5", "space-y-4")}`}>
-        <header className="flex min-w-0 flex-wrap items-end justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-semibold tracking-tight">{t("My Jobs")}</h1>
-            <p className="mt-1 text-sm text-muted-foreground">
-            {t("Assigned jobs: {count}", {
-              count: assignedJobCount.toLocaleString(
-                language === "ta" ? "ta-IN" : "en-IN",
-              ),
-            })}
-            </p>
-          </div>
-        </header>
+    <main className={`min-w-0 text-foreground ${employeeLanguageClasses(language, "px-3 py-3 sm:px-5 sm:py-5 lg:px-8 lg:py-7", "px-2 py-3 sm:px-4 sm:py-5 lg:px-6 lg:py-6")}`}>
+      <div className={`mx-auto max-w-6xl min-w-0 ${employeeLanguageClasses(language, "space-y-6", "space-y-5")}`}>
+        {pageHeader}
 
         <section
           aria-label={t("Job status summary")}
-          className="grid min-w-0 grid-cols-2 divide-x divide-y overflow-hidden rounded-xl border bg-card sm:grid-cols-4 sm:divide-y-0"
+          className="grid min-w-0 grid-cols-2 gap-3 lg:grid-cols-4"
         >
           {(["ASSIGNED", "ACCEPTED", "IN_PROGRESS", "COMPLETED"] as const).map(
             (jobStatus) => (
-              <div key={jobStatus} className="min-w-0 p-3 sm:p-4">
-                <p className="break-words text-sm text-muted-foreground [overflow-wrap:anywhere]">
+              <div
+                key={jobStatus}
+                className={`min-w-0 rounded-xl p-3 sm:p-4 ${
+                  jobStatus === "ASSIGNED"
+                    ? "bg-amber-50 text-amber-950 dark:bg-amber-950/30 dark:text-amber-100"
+                    : jobStatus === "IN_PROGRESS"
+                      ? "bg-blue-50 text-blue-950 dark:bg-blue-950/30 dark:text-blue-100"
+                      : jobStatus === "COMPLETED"
+                        ? "bg-emerald-50 text-emerald-950 dark:bg-emerald-950/30 dark:text-emerald-100"
+                        : "bg-card"
+                }`}
+              >
+                <p className="break-words text-sm font-medium text-muted-foreground [overflow-wrap:anywhere]">
                   {employeeJobStatusLabel(jobStatus, t)}
                 </p>
-                <p className="mt-1 text-2xl font-semibold tabular-nums">
+                <p className="mt-2 text-3xl font-semibold leading-none tabular-nums">
                   {(statusCounts[jobStatus] ?? 0).toLocaleString(
                     language === "ta" ? "ta-IN" : "en-IN",
                   )}
@@ -279,10 +380,10 @@ export default function EmployeeJobsPage() {
 
         <section
           aria-label={t("Search this page")}
-          className="grid min-w-0 gap-3 rounded-xl border bg-card p-3 sm:p-4 lg:grid-cols-[minmax(0,1fr)_minmax(14rem,0.55fr)] lg:items-end"
+          className="grid min-w-0 gap-3 rounded-2xl border bg-card p-3 sm:p-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] xl:items-end"
         >
           <label className="min-w-0 space-y-1.5">
-            <span className="text-xs font-medium text-muted-foreground">
+            <span className="text-sm font-medium">
               {t("Search this page")}
             </span>
             <span className="relative block">
@@ -294,57 +395,77 @@ export default function EmployeeJobsPage() {
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
                 placeholder={t("Job ID, title, target, or location")}
-                className="h-11 w-full min-w-0 rounded-lg border border-input bg-background pl-9 pr-3 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                className="h-12 w-full min-w-0 rounded-lg border border-input bg-background pl-9 pr-3 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
               />
             </span>
           </label>
-          <div className="min-w-0 space-y-1.5">
-            <label
-              htmlFor="my-jobs-status"
-              className="block text-xs font-medium text-muted-foreground"
+          <div className="flex min-w-0 flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+            <div
+              role="group"
+              aria-label={t("Status")}
+              className="flex min-w-0 flex-wrap gap-2"
             >
-              {t("Status")}
-            </label>
-            <Select
-              value={status}
-              onValueChange={(value) =>
-                updateStatus((value as JobStatus | null) ?? ALL_STATUSES)
-              }
-            >
-              <SelectTrigger
-                id="my-jobs-status"
-                aria-label={t("Status")}
-                className="h-auto min-h-11 w-full min-w-0 whitespace-normal rounded-lg text-left text-sm leading-5"
-              >
-                <SelectValue className="min-w-0 whitespace-normal break-words">
-                  {status === ALL_STATUSES
-                    ? t("All statuses")
-                    : formatLabel(status, t)}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem
-                  value={ALL_STATUSES}
-                  className="min-h-11 whitespace-normal"
+              {quickStatusFilters.map((filter) => (
+                <Button
+                  key={filter.value}
+                  type="button"
+                  variant={status === filter.value ? "default" : "outline"}
+                  aria-pressed={status === filter.value}
+                  className="min-h-12 whitespace-nowrap rounded-full px-4"
+                  onClick={() => updateStatus(filter.value)}
                 >
-                  {t("All statuses")}
-                </SelectItem>
-                {jobStatuses.map((jobStatus) => (
+                  {t(filter.label)}
+                </Button>
+              ))}
+            </div>
+            <div className="min-w-0 space-y-1.5 lg:w-48 lg:shrink-0">
+              <label
+                htmlFor="my-jobs-status"
+                className="block text-sm font-medium"
+              >
+                {t("Status")}
+              </label>
+              <Select
+                value={status}
+                onValueChange={(value) =>
+                  updateStatus((value as JobStatus | null) ?? ALL_STATUSES)
+                }
+              >
+                <SelectTrigger
+                  id="my-jobs-status"
+                  aria-label={t("Status")}
+                  className="h-auto min-h-12 w-full min-w-0 whitespace-normal rounded-lg text-left text-sm leading-5"
+                >
+                  <SelectValue className="min-w-0 whitespace-normal break-words">
+                    {status === ALL_STATUSES
+                      ? t("All statuses")
+                      : formatLabel(status, t)}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
                   <SelectItem
-                    key={jobStatus}
-                    value={jobStatus}
+                    value={ALL_STATUSES}
                     className="min-h-11 whitespace-normal"
                   >
-                    {formatLabel(jobStatus, t)}
+                    {t("All statuses")}
                   </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+                  {jobStatuses.map((jobStatus) => (
+                    <SelectItem
+                      key={jobStatus}
+                      value={jobStatus}
+                      className="min-h-11 whitespace-normal"
+                    >
+                      {formatLabel(jobStatus, t)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           </div>
         </section>
 
         {status !== ALL_STATUSES && (
-          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/20 bg-primary/5 px-3 py-2">
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg bg-primary/5 px-3 py-2">
             <p className="min-w-0 break-words text-sm leading-5 [overflow-wrap:anywhere]">
               {t("Status")}: {employeeJobStatusLabel(status, t)}
             </p>
@@ -360,7 +481,7 @@ export default function EmployeeJobsPage() {
         )}
 
         {jobs.length === 0 ? (
-          <div className="rounded-lg border border-dashed bg-card p-6 text-center sm:p-8">
+          <div className="rounded-xl bg-card p-6 text-center sm:p-8">
             <p className="font-medium">
               {status === ALL_STATUSES
                 ? t("No jobs assigned yet.")
@@ -385,7 +506,7 @@ export default function EmployeeJobsPage() {
             </Button>
           </div>
         ) : (
-          <div className="grid min-w-0 gap-4 lg:grid-cols-2">
+          <div className="grid min-w-0 gap-4 xl:grid-cols-2">
             {visibleJobs.map((job) => {
               const target = getEmployeeJobTargetDetails(job);
               const assignedAt = job.assignedAt
@@ -405,12 +526,12 @@ export default function EmployeeJobsPage() {
               return (
                 <Card
                   key={job._id}
-                  className="min-w-0 overflow-hidden rounded-xl shadow-none"
+                  className="flex h-full min-w-0 flex-col overflow-hidden rounded-2xl border-border bg-card shadow-sm shadow-slate-900/5 transition-[border-color,transform] hover:-translate-y-0.5 hover:border-primary/40 focus-within:border-primary/50 motion-reduce:transform-none motion-reduce:transition-none"
                 >
-                  <CardHeader className="space-y-3 p-4 pb-3 sm:p-5 sm:pb-3">
+                  <CardHeader className="space-y-2 p-4 pb-3 sm:p-5 sm:pb-4">
                     <div className="flex min-w-0 items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
-                        <p className="break-words text-xs font-medium text-muted-foreground [overflow-wrap:anywhere]">
+                        <p className="break-words text-xs font-semibold tracking-wide text-primary [overflow-wrap:anywhere]">
                           {t("Job ID")}: {job.jobId}
                         </p>
                         {job.jobNumber && job.jobNumber !== job.jobId && (
@@ -426,11 +547,11 @@ export default function EmployeeJobsPage() {
                         {formatLabel(job.status, t)}
                       </Badge>
                     </div>
-                    <CardTitle className="min-w-0 break-words text-lg font-semibold leading-6 [overflow-wrap:anywhere]">
+                    <CardTitle className="min-w-0 break-words text-xl font-semibold leading-7 tracking-tight [overflow-wrap:anywhere]">
                       {job.title}
                     </CardTitle>
                     <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm text-muted-foreground">
-                      <span className="max-w-full break-words rounded-md bg-muted px-2 py-1 font-medium leading-5 text-foreground [overflow-wrap:anywhere]">
+                      <span className="max-w-full break-words font-medium leading-5 text-foreground [overflow-wrap:anywhere]">
                         {employeeDisplayLabel(
                           formatJobWorkType(job.workType),
                           t,
@@ -452,12 +573,10 @@ export default function EmployeeJobsPage() {
                       </Badge>
                     </div>
                   </CardHeader>
-                  <CardContent className="space-y-4 p-4 pt-0 sm:p-5 sm:pt-0">
-                    <div className="min-w-0 rounded-lg bg-muted/50 p-3">
-                      <p className="text-xs font-medium text-muted-foreground">
-                        {t(target.type === "BRANCH" ? "Branch" : "ATM")}
-                      </p>
-                      <p className="mt-1 min-w-0 break-words text-sm font-semibold leading-5 [overflow-wrap:anywhere]">
+                  <CardContent className="flex flex-1 flex-col gap-4 p-4 pt-0 sm:p-5 sm:pt-0">
+                    <div className="min-w-0 space-y-1 border-y border-border py-3">
+                      <p className="min-w-0 break-words text-sm font-semibold leading-5 [overflow-wrap:anywhere]">
+                        {t(target.type === "BRANCH" ? "Branch" : "ATM")}:{" "}
                         {targetPrimary || t("Not available")}
                       </p>
                       {target.type === "BRANCH" &&
@@ -473,14 +592,14 @@ export default function EmployeeJobsPage() {
                         </p>
                       )}
                       {(target.address || target.city || target.bankName) && (
-                        <div className="mt-2 min-w-0 space-y-1">
+                        <div className="min-w-0 space-y-1 text-muted-foreground">
                           {target.address && (
-                            <p className="break-words text-sm leading-5 text-foreground [overflow-wrap:anywhere]">
+                            <p className="break-words text-sm leading-5 [overflow-wrap:anywhere]">
                               {target.address}
                             </p>
                           )}
                           {target.city && (
-                            <p className="break-words text-sm leading-5 text-foreground [overflow-wrap:anywhere]">
+                            <p className="break-words text-sm leading-5 [overflow-wrap:anywhere]">
                               {target.city}
                             </p>
                           )}
@@ -515,17 +634,18 @@ export default function EmployeeJobsPage() {
                       </div>
                     )}
 
-                    <div className="border-t pt-3">
+                    <div className="mt-auto pt-1">
                       <Button
                         type="button"
                         variant="default"
                         aria-label={t("View details for {job}", {
                           job: job.jobNumber || job.jobId,
                         })}
-                        className={`min-h-11 w-full whitespace-normal ${employeeLanguageClasses(language, "", "h-auto py-2 leading-5")}`}
+                        className={`min-h-12 w-full whitespace-normal ${employeeLanguageClasses(language, "", "h-auto py-2 leading-5")}`}
                         onClick={() => navigate(`/employee/jobs/${job._id}`)}
                       >
                         {t("View details")}
+                        <ChevronRight aria-hidden="true" className="size-4" />
                       </Button>
                     </div>
                   </CardContent>

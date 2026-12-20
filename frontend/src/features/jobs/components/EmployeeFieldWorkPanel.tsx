@@ -1,11 +1,11 @@
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { isAxiosError } from "axios";
 import {
   Camera,
-  Check,
   CircleCheck,
   ImagePlus,
+  ClipboardCheck,
+  Package,
   LoaderCircle,
   MapPin,
   Replace,
@@ -43,11 +43,15 @@ import {
   isAcceptableATMLocationRequestAccuracy,
 } from "@/features/atms/atmLocationRequest.utils";
 import JobPhotoGallery from "@/features/jobs/components/JobPhotoGallery";
+import EmployeeJobWorkflowWizard, {
+  type EmployeeWorkflowWizardStep,
+} from "@/features/jobs/components/EmployeeJobWorkflowWizard";
 import {
   useCompleteJob,
   useFinalizeJobPhoto,
   useUploadJobPhoto,
 } from "../hooks/useJobLifecycle";
+import { useJobMaterialUsage } from "../hooks/useJobMaterialUsage";
 import type { Job, JobPhoto } from "../types/job.types";
 import {
   getPendingJobPhotoUploads,
@@ -55,7 +59,11 @@ import {
   type JobPhotoType,
   type PendingJobPhotoUpload,
 } from "../services/jobs.service";
-import { EMPLOYEE_REQUIRED_PHOTOS_PER_TYPE } from "../utils/employeeJobDetails.utils";
+import {
+  EMPLOYEE_REQUIRED_PHOTOS_PER_TYPE,
+  getEmployeeGpsWorkflowStatus,
+} from "../utils/employeeJobDetails.utils";
+import { getEmployeeJobTargetDetails } from "../utils/employeeJobTarget.utils";
 import {
   employeeErrorMessage,
   employeeLanguageClasses,
@@ -106,7 +114,6 @@ interface PendingPhoto {
 
 type PhotoSelection = Record<JobPhotoType, PendingPhoto[]>;
 type PhotoCounts = Record<JobPhotoType, number>;
-type UploadStatus = "idle" | "uploading" | "uploaded" | "failed";
 type PendingUploadStatus = PhotoUploadQueueStatus;
 type ActualCleanerType = "INTERNAL" | "OUTSOURCED";
 
@@ -200,102 +207,6 @@ function getFileId(file: File) {
 
 function isAmbiguousUploadError(error: unknown) {
   return isAxiosError(error) && !error.response;
-}
-
-function PendingPhotoCard({
-  photo,
-  disabled,
-  status,
-  progress,
-  onRemove,
-  onReplace,
-  t,
-}: {
-  photo: PendingPhoto;
-  disabled: boolean;
-  status: PendingUploadStatus;
-  progress?: number;
-  onRemove: () => void;
-  onReplace: () => void;
-  t: ReturnType<typeof useEmployeeLanguage>["t"];
-}) {
-  const reducedMotion = useReducedMotion();
-
-  return (
-    <motion.li
-      layout={!reducedMotion}
-      initial={reducedMotion ? false : { opacity: 0, scale: 0.96 }}
-      animate={{ opacity: 1, scale: 1 }}
-      exit={reducedMotion ? undefined : { opacity: 0, scale: 0.94 }}
-      transition={{ duration: 0.16 }}
-      className="min-w-0 list-none rounded-md border p-2"
-    >
-      <img
-        src={photo.previewUrl}
-        alt={t("Preview of {type} photo: {filename}", {
-          type: t(photo.photoType === "before" ? "Before" : "After"),
-          filename: photo.file.name,
-        })}
-        className="aspect-square w-full rounded object-cover"
-      />
-      <p className="mt-2 truncate text-xs font-medium">
-        {t(photo.photoType === "before" ? "Before" : "After")} ·{" "}
-        {photo.file.name}
-      </p>
-      {status === "idle" && (
-        <p className="mt-1 text-xs text-muted-foreground">
-          {t("Waiting to upload")}
-        </p>
-      )}
-      {status === "uploading" && (
-        <p className="mt-1 text-xs font-medium" role="status">
-          {t("Uploading...")}
-          {progress !== undefined ? ` ${progress}%` : ""}
-        </p>
-      )}
-      {status === "failed" && (
-        <p className="mt-1 text-xs font-medium text-destructive">
-          {t("Retry")}
-        </p>
-      )}
-      {status === "verification" && (
-        <p className="mt-1 text-xs font-medium text-amber-700 dark:text-amber-300">
-          {t("Photo upload requires verification before retrying.")}
-        </p>
-      )}
-      {status === "finalization-pending" && (
-        <p className="mt-1 text-xs font-medium text-amber-700 dark:text-amber-300">
-          {t("Uploaded; finalization is pending.")}
-        </p>
-      )}
-      <div className="mt-2 grid grid-cols-2 gap-2">
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="min-h-11 min-w-0 px-2 
-          "
-          disabled={disabled}
-          onClick={onReplace}
-        >
-          <Replace aria-hidden="true" />
-          {t("Replace")}
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="min-h-11 min-w-0 px-2"
-          aria-label={t("Remove {filename}", { filename: photo.file.name })}
-          disabled={disabled}
-          onClick={onRemove}
-        >
-          <Trash2 aria-hidden="true" />
-          {t("Remove")}
-        </Button>
-      </div>
-    </motion.li>
-  );
 }
 
 function BeforePhotoSlot({
@@ -448,6 +359,153 @@ function BeforePhotoSlot({
   );
 }
 
+function AfterPhotoSlot({
+  number,
+  photo,
+  pendingPhoto,
+  pendingStatus = "idle",
+  progress,
+  disabled,
+  onRemove,
+  onReplace,
+  t,
+}: {
+  number: number;
+  photo?: JobPhoto;
+  pendingPhoto?: PendingPhoto;
+  pendingStatus?: PendingUploadStatus;
+  progress?: number;
+  disabled: boolean;
+  onRemove?: () => void;
+  onReplace?: () => void;
+  t: ReturnType<typeof useEmployeeLanguage>["t"];
+}) {
+  const label = t("After photo {number}", { number });
+  const image = photo?.thumbnailUrl || photo?.url || pendingPhoto?.previewUrl;
+
+  return (
+    <li
+      className={`@container min-w-0 list-none overflow-hidden rounded-xl border bg-card ${
+        photo
+          ? "border-emerald-600/30"
+          : pendingPhoto
+            ? "border-primary/30"
+            : "border-dashed"
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2 px-3 py-2">
+        <h3 className="min-w-0 break-words text-sm font-semibold [overflow-wrap:anywhere]">
+          {label}
+        </h3>
+        <span
+          className={`shrink-0 rounded-full px-2 py-1 text-xs font-medium ${
+            photo
+              ? "bg-emerald-600/10 text-emerald-800 dark:text-emerald-300"
+              : pendingPhoto
+                ? "bg-primary/10 text-primary"
+                : "bg-muted text-muted-foreground"
+          }`}
+          role="status"
+        >
+          {photo
+            ? t("Uploaded and saved")
+            : pendingPhoto
+              ? t("Pending upload")
+              : t("Photo required")}
+        </span>
+      </div>
+
+      {image ? (
+        <img
+          src={image}
+          alt={t("{type} photo {number}", { type: t("After"), number })}
+          className="aspect-[4/3] w-full bg-muted object-cover"
+        />
+      ) : (
+        <div className="flex aspect-[4/3] flex-col items-center justify-center gap-2 bg-muted/40 px-3 text-center text-sm text-muted-foreground">
+          <ImagePlus className="size-6" aria-hidden="true" />
+          <span>{t("Add an after-work photo")}</span>
+        </div>
+      )}
+
+      {pendingPhoto && (
+        <div className="space-y-2 p-3">
+          <p className="truncate text-xs text-muted-foreground">
+            {pendingPhoto.file.name}
+          </p>
+          {pendingStatus === "uploading" && (
+            <p className="text-xs font-medium" role="status" aria-live="polite">
+              {t("Uploading...")}
+              {progress !== undefined ? ` ${progress}%` : ""}
+            </p>
+          )}
+          {pendingStatus === "failed" && (
+            <p className="text-xs font-medium text-destructive" role="status">
+              {t("Upload failed and can be retried.")}
+            </p>
+          )}
+          {pendingStatus === "verification" && (
+            <p className="text-xs font-medium text-amber-700 dark:text-amber-300" role="status">
+              {t("Photo upload requires verification before retrying.")}
+            </p>
+          )}
+          {pendingStatus === "finalization-pending" && (
+            <p className="text-xs font-medium text-amber-700 dark:text-amber-300" role="status">
+              {t("Uploaded; finalization is pending.")}
+            </p>
+          )}
+          {pendingStatus === "uploading" && progress !== undefined && (
+            <div
+              className="h-2 overflow-hidden rounded-full bg-muted"
+              role="progressbar"
+              aria-label={t("Uploading {progress}%", { progress })}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={progress}
+            >
+              <div
+                className="h-full rounded-full bg-primary transition-[width]"
+                style={{ width: `${progress}%` }}
+              />
+            </div>
+          )}
+          <div className="grid grid-cols-1 gap-2 @min-[15rem]:grid-cols-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="min-h-11 w-full min-w-0 whitespace-normal px-2 text-xs leading-4"
+              aria-label={t("Replace {type} photo {number}", {
+                type: t("After"),
+                number,
+              })}
+              disabled={disabled}
+              onClick={onReplace}
+            >
+              <Replace aria-hidden="true" />
+              {t("Replace")}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="min-h-11 w-full min-w-0 whitespace-normal px-2 text-xs leading-4"
+              aria-label={t("Remove {filename}", {
+                filename: pendingPhoto.file.name,
+              })}
+              disabled={disabled}
+              onClick={onRemove}
+            >
+              <Trash2 aria-hidden="true" />
+              {t("Remove")}
+            </Button>
+          </div>
+        </div>
+      )}
+    </li>
+  );
+}
+
 interface EmployeeFieldWorkPanelProps {
   job: Job;
   resetCompletionContextOnJobChange?: boolean;
@@ -455,19 +513,32 @@ interface EmployeeFieldWorkPanelProps {
   materials?: ReactNode;
   additionalWorkers?: ReactNode;
   onPendingSelectionChange?: (hasPendingSelection: boolean) => void;
+  enableWizard?: boolean;
+  onRequestHold?: () => void;
+  holdDisabled?: boolean;
+  holdPending?: boolean;
 }
 
-export default function EmployeeFieldWorkPanel({
+export default function EmployeeFieldWorkPanel(
+  props: EmployeeFieldWorkPanelProps,
+) {
+  return <EmployeeFieldWorkPanelForJob key={props.job._id} {...props} />;
+}
+
+function EmployeeFieldWorkPanelForJob({
   job,
   resetCompletionContextOnJobChange = false,
   workDescription,
   materials,
   additionalWorkers,
   onPendingSelectionChange,
+  enableWizard = false,
+  onRequestHold,
+  holdDisabled = true,
+  holdPending = false,
 }: EmployeeFieldWorkPanelProps) {
   const { t, language } = useEmployeeLanguage();
   const queryClient = useQueryClient();
-  const reducedMotion = useReducedMotion();
   const [gps, setGps] = useState<GpsPosition | null>(null);
   const [, setGpsFreshnessTick] = useState(0);
   const [gpsError, setGpsError] = useState("");
@@ -475,9 +546,6 @@ export default function EmployeeFieldWorkPanel({
   const [selectedPhotos, setSelectedPhotos] =
     useState<PhotoSelection>(EMPTY_SELECTION);
   const selectedPhotosRef = useRef<PhotoSelection>(EMPTY_SELECTION);
-  const [uploadStatus, setUploadStatus] = useState<
-    Record<JobPhotoType, UploadStatus>
-  >({ before: "idle", after: "idle" });
   const [uploadErrors, setUploadErrors] = useState<
     Record<JobPhotoType, string>
   >({ before: "", after: "" });
@@ -509,9 +577,6 @@ export default function EmployeeFieldWorkPanel({
     "type" | "name" | null
   >(null);
   const gpsCaptureJobIdRef = useRef(job._id);
-  const [expandedStep, setExpandedStep] = useState<
-    "before" | "after" | "review" | null
-  >("before");
   const cameraInputRefs = useRef<Record<JobPhotoType, HTMLInputElement | null>>(
     { before: null, after: null },
   );
@@ -528,6 +593,7 @@ export default function EmployeeFieldWorkPanel({
   const uploadMutation = useUploadJobPhoto();
   const finalizeMutation = useFinalizeJobPhoto();
   const completeMutation = useCompleteJob();
+  const materialUsageQuery = useJobMaterialUsage(job._id);
   const locationRequestMutation = useSubmitATMLocationRequest();
   const finalizationCoordinatorRef = useRef(
     createFinalizationRetryCoordinator(),
@@ -546,7 +612,7 @@ export default function EmployeeFieldWorkPanel({
         .forEach((photo) => {
           URL.revokeObjectURL(photo.previewUrl);
         });
-        onPendingSelectionChange?.(false);
+      onPendingSelectionChange?.(false);
     };
   }, [onPendingSelectionChange]);
 
@@ -629,10 +695,6 @@ export default function EmployeeFieldWorkPanel({
             ...current,
             [photoId]: "uploaded",
           }));
-          setUploadStatus((current) => ({
-            ...current,
-            [photoType]: "uploaded",
-          }));
         }
       }
       return finalized;
@@ -678,7 +740,20 @@ export default function EmployeeFieldWorkPanel({
   }, [finalizePendingIntent, job._id, pendingIntentRecords]);
 
   const atm = typeof job.atmId === "object" && job.atmId ? job.atmId : null;
-  const isBranchJob = job.targetType === "BRANCH";
+  const targetDetails = getEmployeeJobTargetDetails(job);
+  const isBranchJob = targetDetails.type === "BRANCH";
+  const complaint =
+    typeof job.complaintId === "object" && job.complaintId
+      ? job.complaintId
+      : null;
+  const targetLocationDetails = atm
+    ? [atm.locationName, atm.bank, atm.address]
+    : [
+        targetDetails.identity,
+        targetDetails.bankName,
+        targetDetails.address,
+        targetDetails.city,
+      ];
   const isCleaningJob =
     job.recurringMaintenance?.source === "RECURRING" &&
     (job.recurringMaintenance.maintenanceType === "DAILY_CLEANING" ||
@@ -704,6 +779,8 @@ export default function EmployeeFieldWorkPanel({
   const evidenceComplete = photoTypes.every(
     ({ type }) => persistedCounts[type] >= REQUIRED_PHOTOS_PER_TYPE,
   );
+  const recordedMaterials = materialUsageQuery.data ?? [];
+  const recordedAdditionalWorkers = job.additionalWorkers ?? [];
   const atmLatitude = coordinates?.[1];
   const atmLongitude = coordinates?.[0];
   const distance =
@@ -728,7 +805,77 @@ export default function EmployeeFieldWorkPanel({
     evidenceComplete &&
     !isUploading,
   );
+  const gpsStepStatus = getEmployeeGpsWorkflowStatus({
+    isBranchJob,
+    hasAtmCoordinates,
+    hasCapture: Boolean(gps),
+    isFresh:
+      gps !== null &&
+      gpsFreshness === "fresh" &&
+      isGpsCaptureFresh(gps.capturedAtMs),
+    distance,
+    isLocating,
+    hasError: Boolean(gpsError),
+  });
+  const gpsReady = gpsStepStatus === "completed";
+  const cleaningDetailsMissing =
+    isCleaningJob &&
+    (!actualCleanerType ||
+      (actualCleanerType === "OUTSOURCED" && !outsourcedCleanerName.trim()));
   const isPreparing = preparingPhotoType !== null;
+  const hasPendingUploadIssue = (type: JobPhotoType) =>
+    pendingIntentRecords.some(
+      (record) =>
+        record.photoType === type &&
+        (record.state === "failed" || record.state === "quarantined"),
+    );
+  const getPhotoStepStatus = (type: JobPhotoType) => {
+    if (persistedCounts[type] >= REQUIRED_PHOTOS_PER_TYPE) return "completed";
+    if (uploadErrors[type] || hasPendingUploadIssue(type)) {
+      return "needs-attention";
+    }
+    if (
+      persistedCounts[type] > 0 ||
+      selectedPhotos[type].length > 0 ||
+      preparingPhotoType === type ||
+      activeUpload?.photoType === type
+    ) {
+      return "in-progress";
+    }
+    return "not-started";
+  };
+  const workflowSteps: EmployeeWorkflowWizardStep[] = [
+    { id: "gps", label: "GPS Verification", status: gpsStepStatus },
+    {
+      id: "before",
+      label: "Before Photos",
+      status: getPhotoStepStatus("before"),
+    },
+    { id: "work", label: "Maintenance Work", status: "in-progress" },
+    {
+      id: "materials-workers",
+      label: "Materials & Additional Workers",
+      status:
+        recordedMaterials.length > 0 || recordedAdditionalWorkers.length > 0
+          ? "completed"
+          : "not-started",
+    },
+    {
+      id: "after",
+      label: "After Photos",
+      status: getPhotoStepStatus("after"),
+    },
+    {
+      id: "review",
+      label: "Review & Complete",
+      status:
+        canComplete && !cleaningDetailsMissing
+          ? "in-progress"
+          : "needs-attention",
+    },
+  ];
+  const navigationLocked =
+    isUploading || isPreparing || finalizingIntentId !== null;
 
   const replaceSelection = (
     photoType: JobPhotoType,
@@ -747,12 +894,15 @@ export default function EmployeeFieldWorkPanel({
       .forEach((photo) => URL.revokeObjectURL(photo.previewUrl));
     selectedPhotosRef.current = next;
     setSelectedPhotos(next);
-    onPendingSelectionChange?.(
-      Object.values(next).some((photos) => photos.length > 0),
-    );
+    if (isMountedRef.current) {
+      onPendingSelectionChange?.(
+        Object.values(next).some((photos) => photos.length > 0),
+      );
+    }
   };
 
   const removeFinalizedPhoto = (photoType: JobPhotoType, photoId: string) => {
+    if (!isMountedRef.current) return;
     replaceSelection(
       photoType,
       selectedPhotosRef.current[photoType].filter(
@@ -886,7 +1036,6 @@ export default function EmployeeFieldWorkPanel({
       if (isMountedRef.current) {
         setPreparingPhotoType(null);
         if (issues.length > 0) toast.error(issues.join(" "));
-        setUploadStatus((current) => ({ ...current, [photoType]: "idle" }));
         setUploadErrors((current) => ({ ...current, [photoType]: "" }));
       }
       preparationAbortRef.current = null;
@@ -899,7 +1048,6 @@ export default function EmployeeFieldWorkPanel({
       photoType,
       selectedPhotosRef.current[photoType].filter((photo) => photo.id !== id),
     );
-    setUploadStatus((current) => ({ ...current, [photoType]: "idle" }));
     setUploadErrors((current) => ({ ...current, [photoType]: "" }));
   };
 
@@ -1025,7 +1173,6 @@ export default function EmployeeFieldWorkPanel({
                 ...current,
                 [pendingPhoto.id]: "uploading",
               }));
-              setUploadStatus((current) => ({ ...current, [type]: "uploading" }));
               setActiveUpload({
                 photoType: type,
                 photoId: pendingPhoto.id,
@@ -1074,10 +1221,6 @@ export default function EmployeeFieldWorkPanel({
                       ? "uploaded"
                       : "finalization-pending",
                 }));
-                setUploadStatus((current) => ({
-                  ...current,
-                  [type]: "uploaded",
-                }));
                 if (response.status === "finalized") {
                   setPendingIntentRecords((current) =>
                     current.filter(
@@ -1107,7 +1250,6 @@ export default function EmployeeFieldWorkPanel({
                   ...current,
                   [pendingPhoto.id]: ambiguous ? "verification" : "failed",
                 }));
-                setUploadStatus((current) => ({ ...current, [type]: "failed" }));
                 const message = ambiguous
                   ? t("Photo upload response was not confirmed. Verify the saved photo before retrying.")
                   : getApiErrorMessage(error, t, language);
@@ -1128,32 +1270,31 @@ export default function EmployeeFieldWorkPanel({
             const message = ambiguous
               ? t("Photo upload response was not confirmed. Verify the saved photo before retrying.")
               : getApiErrorMessage(error, t, language);
-            toast.error(message);
+            if (isMountedRef.current) toast.error(message);
           } else if (
             queueResult.finalizationPendingCount > 0 ||
             queueResult.uploadedCount > 0
           ) {
-            toast.success(
-              queueResult.finalizationPendingCount > 0
-                ? t("{type} photo uploaded; finalization is pending.", {
-                    type: t(type === "before" ? "Before" : "After"),
-                  })
-                : t("{type} photos uploaded successfully.", {
-                    type: t(type === "before" ? "Before" : "After"),
-                  }),
-            );
+            if (isMountedRef.current) {
+              toast.success(
+                queueResult.finalizationPendingCount > 0
+                  ? t("{type} photo uploaded; finalization is pending.", {
+                      type: t(type === "before" ? "Before" : "After"),
+                    })
+                  : t("{type} photos uploaded successfully.", {
+                      type: t(type === "before" ? "Before" : "After"),
+                    }),
+              );
+            }
           }
           return queueResult;
         },
       );
       if (!result) return;
     } catch (error) {
+      if (!isMountedRef.current) return;
       const message = getApiErrorMessage(error, t, language);
       setActiveUpload(null);
-      setUploadStatus((current) => ({
-        ...current,
-        [type]: "failed",
-      }));
       setUploadErrors((current) => ({ ...current, [type]: message }));
       toast.error(message);
     }
@@ -1213,197 +1354,6 @@ export default function EmployeeFieldWorkPanel({
         },
         onError: (error) => toast.error(getApiErrorMessage(error, t, language)),
       },
-    );
-  };
-
-  const renderPhotoSection = ({ type, title }: (typeof photoTypes)[number]) => {
-    const selected = selectedPhotos[type];
-    const persistedCount = persistedCounts[type];
-    const canSelectMore =
-      persistedCount + selected.length < MAX_PHOTOS_PER_TYPE;
-    const status = uploadStatus[type];
-    const currentUpload = activeUpload?.photoType === type;
-    const pickerLabel = t(type === "before" ? "Before" : "After");
-    const uploadLabel =
-      type === "before" ? "Upload Before Photos" : "Upload After Photos";
-
-    return (
-      <details
-        key={type}
-        open={expandedStep === type}
-        onToggle={(event) => {
-          if (event.currentTarget.open) setExpandedStep(type);
-          else if (expandedStep === type) setExpandedStep(null);
-        }}
-        className="min-w-0 border-b border-border last:border-b-0"
-      >
-        <summary className="flex min-h-12 cursor-pointer flex-wrap items-center justify-between gap-2 py-2 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-          <span>{t(title)}</span>
-          <span className="flex flex-wrap items-center gap-x-2 text-xs font-normal tabular-nums text-muted-foreground">
-            <span>
-              {t("{count}/{required} saved", {
-                count: Math.min(REQUIRED_PHOTOS_PER_TYPE, persistedCount),
-                required: REQUIRED_PHOTOS_PER_TYPE,
-              })}
-            </span>
-            {selected.length > 0 && (
-              <span>{t("{count} selected", { count: selected.length })}</span>
-            )}
-          </span>
-        </summary>
-        <div className="space-y-3 pb-4 pt-2">
-          {persistedCount < REQUIRED_PHOTOS_PER_TYPE && (
-            <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
-              <input
-                ref={(node) => {
-                  cameraInputRefs.current[type] = node;
-                }}
-                type="file"
-                accept="image/*"
-                capture="environment"
-                multiple
-                className="sr-only"
-                aria-label={t("Take {type} photo", { type: pickerLabel })}
-                disabled={!canSelectMore || isUploading || isPreparing}
-                onChange={(event) => handleFileSelection(type, event)}
-              />
-              <input
-                ref={(node) => {
-                  pickerInputRefs.current[type] = node;
-                }}
-                type="file"
-                accept="image/*"
-                multiple
-                className="sr-only"
-                aria-label={t("Choose {type} photos", { type: pickerLabel })}
-                disabled={!canSelectMore || isUploading || isPreparing}
-                onChange={(event) => handleFileSelection(type, event)}
-              />
-              <input
-                ref={(node) => {
-                  replaceInputRefs.current[type] = node;
-                }}
-                type="file"
-                accept="image/*"
-                className="sr-only"
-                aria-label={t("Replace a selected {type} photo", {
-                  type: pickerLabel,
-                })}
-                disabled={isUploading || isPreparing}
-                onChange={(event) => handleFileSelection(type, event, true)}
-              />
-              <Button
-                type="button"
-                variant="outline"
-                className={employeeLanguageClasses(
-                  language,
-                  "min-h-11 w-full sm:w-auto",
-                  "min-h-11 h-auto w-full whitespace-normal py-3 leading-5 sm:w-auto",
-                )}
-                disabled={!canSelectMore || isUploading || isPreparing}
-                onClick={() => cameraInputRefs.current[type]?.click()}
-              >
-                <Camera aria-hidden="true" />
-                {t("Take photo")}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                className={employeeLanguageClasses(
-                  language,
-                  "min-h-11 w-full sm:w-auto",
-                  "min-h-11 h-auto w-full whitespace-normal py-3 leading-5 sm:w-auto",
-                )}
-                disabled={!canSelectMore || isUploading || isPreparing}
-                onClick={() => pickerInputRefs.current[type]?.click()}
-              >
-                <ImagePlus aria-hidden="true" />
-                {t("Choose photos")}
-              </Button>
-            </div>
-          )}
-
-          {selected.length > 0 && (
-            <>
-              <p className="text-sm text-muted-foreground" role="status">
-                {t("Selected photos are previews only. Upload them to save.")}
-              </p>
-              <ul className="grid min-w-0 grid-cols-1 gap-2 min-[420px]:gap-3 sm:grid-cols-3">
-                <AnimatePresence initial={false}>
-                  {selected.map((photo) => (
-                    <PendingPhotoCard
-                      key={photo.id}
-                      photo={photo}
-                      disabled={isUploading}
-                      status={pendingUploadStatuses[photo.id] ?? "idle"}
-                      progress={
-                        activeUpload?.photoId === photo.id
-                          ? activeUpload.progress
-                          : undefined
-                      }
-                      t={t}
-                      onRemove={() => removeSelectedPhoto(type, photo.id)}
-                      onReplace={() => startReplacingPhoto(type, photo.id)}
-                    />
-                  ))}
-                </AnimatePresence>
-              </ul>
-            </>
-          )}
-
-          {preparingPhotoType === type && (
-            <p className="text-sm font-medium" role="status" aria-live="polite">
-              <LoaderCircle className="mr-2 inline size-4 animate-spin" />
-              {t("Preparing {type} photos...", { type: pickerLabel })}
-            </p>
-          )}
-
-          <Button
-            type="button"
-            className="min-h-12 w-full whitespace-normal sm:w-auto"
-            disabled={selected.length === 0 || isUploading || isPreparing}
-            onClick={() => void uploadSelectedPhotos(type)}
-          >
-            {currentUpload ? (
-              <LoaderCircle className="animate-spin" aria-hidden="true" />
-            ) : (
-              <Upload aria-hidden="true" />
-            )}
-            {currentUpload
-              ? t("Uploading {type} photos...", { type: pickerLabel })
-              : t(uploadLabel)}
-          </Button>
-
-          {uploadErrors[type] && (
-            <p
-              role="alert"
-              className="break-words text-sm text-destructive [overflow-wrap:anywhere]"
-            >
-              {uploadErrors[type]}
-            </p>
-          )}
-          {status === "uploaded" && selected.length === 0 && (
-            <p className="flex items-center gap-2 text-sm font-medium text-emerald-700 dark:text-emerald-300">
-              <Check className="size-4 shrink-0" aria-hidden="true" />
-              {t("{type} photos uploaded successfully.", { type: pickerLabel })}
-            </p>
-          )}
-          {currentUpload && (
-            <motion.p
-              initial={reducedMotion ? false : { opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="break-words text-sm font-medium"
-              role="status"
-              aria-live="polite"
-            >
-              <LoaderCircle className="mr-2 inline size-4 animate-spin" />
-              {t("Uploading...")}
-              {activeUpload.progress !== undefined &&
-                ` · ${activeUpload.progress}%`}
-            </motion.p>
-          )}
-        </div>
-      </details>
     );
   };
 
@@ -1648,12 +1598,247 @@ export default function EmployeeFieldWorkPanel({
     );
   };
 
+  const renderAfterPhotoStep = () => {
+    const type = "after";
+    const selected = selectedPhotos.after;
+    const persistedPhotos = (job.afterPhotos ?? []).filter(
+      (photo): photo is JobPhoto =>
+        Boolean(
+          photo &&
+            photo.photoType === "after" &&
+            typeof photo.url === "string" &&
+            photo.url.length > 0,
+        ),
+    );
+    const persistedCount = persistedCounts.after;
+    const canSelectMore =
+      persistedCount + selected.length < MAX_PHOTOS_PER_TYPE;
+    const currentUpload = activeUpload?.photoType === type;
+    const pickerLabel = t("After");
+
+    return (
+      <section
+        id="employee-after-photos"
+        aria-labelledby="employee-after-photos-title"
+        className="scroll-mt-24 space-y-4 rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-900/40 sm:p-6"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 space-y-1">
+            <h2
+              id="employee-after-photos-title"
+              className="text-lg font-semibold"
+            >
+              {t("After-Work Photos")}
+            </h2>
+            <p className="break-words text-sm leading-6 text-muted-foreground [overflow-wrap:anywhere]">
+              {isBranchJob
+                ? t("Capture three clear photos of the completed Branch work.")
+                : t("Capture three clear photos after completing the ATM work.")}
+            </p>
+          </div>
+          <span className="shrink-0 rounded-full bg-primary/10 px-3 py-1.5 text-sm font-semibold tabular-nums text-primary">
+            {t("{count} of {required} saved", {
+              count: Math.min(REQUIRED_PHOTOS_PER_TYPE, persistedCount),
+              required: REQUIRED_PHOTOS_PER_TYPE,
+            })}
+          </span>
+        </div>
+
+        <div
+          className="h-2 overflow-hidden rounded-full bg-muted"
+          role="progressbar"
+          aria-label={t("After photo progress")}
+          aria-valuemin={0}
+          aria-valuemax={REQUIRED_PHOTOS_PER_TYPE}
+          aria-valuenow={Math.min(REQUIRED_PHOTOS_PER_TYPE, persistedCount)}
+        >
+          <div
+            className="h-full rounded-full bg-primary transition-[width]"
+            style={{
+              width: `${Math.min(100, (persistedCount / REQUIRED_PHOTOS_PER_TYPE) * 100)}%`,
+            }}
+          />
+        </div>
+
+        <p className="rounded-xl bg-primary/5 p-3 text-sm leading-6 text-foreground">
+          {isBranchJob
+            ? t("Make sure the relevant Branch equipment and completed work area are visible in each photo.")
+            : t("Make sure the completed ATM work and full ATM are visible in each photo.")}
+        </p>
+
+        {persistedCount < REQUIRED_PHOTOS_PER_TYPE && (
+          <>
+            <input
+              ref={(node) => {
+                cameraInputRefs.current.after = node;
+              }}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              multiple
+              className="sr-only"
+              aria-label={t("Take {type} photo", { type: pickerLabel })}
+              disabled={!canSelectMore || isUploading || isPreparing}
+              onChange={(event) => handleFileSelection(type, event)}
+            />
+            <input
+              ref={(node) => {
+                pickerInputRefs.current.after = node;
+              }}
+              type="file"
+              accept="image/*"
+              multiple
+              className="sr-only"
+              aria-label={t("Choose {type} photos", { type: pickerLabel })}
+              disabled={!canSelectMore || isUploading || isPreparing}
+              onChange={(event) => handleFileSelection(type, event)}
+            />
+            <input
+              ref={(node) => {
+                replaceInputRefs.current.after = node;
+              }}
+              type="file"
+              accept="image/*"
+              className="sr-only"
+              aria-label={t("Replace a selected {type} photo", {
+                type: pickerLabel,
+              })}
+              disabled={isUploading || isPreparing}
+              onChange={(event) => handleFileSelection(type, event, true)}
+            />
+            <div className="flex flex-col gap-2 min-[480px]:flex-row">
+              <Button
+                type="button"
+                variant="outline"
+                className={employeeLanguageClasses(
+                  language,
+                  "min-h-11 w-full min-[480px]:w-auto",
+                  "min-h-11 h-auto w-full whitespace-normal py-3 leading-5 min-[480px]:w-auto",
+                )}
+                disabled={!canSelectMore || isUploading || isPreparing}
+                onClick={() => cameraInputRefs.current.after?.click()}
+              >
+                <Camera aria-hidden="true" />
+                {t("Take photo")}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                className={employeeLanguageClasses(
+                  language,
+                  "min-h-11 w-full min-[480px]:w-auto",
+                  "min-h-11 h-auto w-full whitespace-normal py-3 leading-5 min-[480px]:w-auto",
+                )}
+                disabled={!canSelectMore || isUploading || isPreparing}
+                onClick={() => pickerInputRefs.current.after?.click()}
+              >
+                <ImagePlus aria-hidden="true" />
+                {t("Choose photos")}
+              </Button>
+            </div>
+          </>
+        )}
+
+        <ul className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 min-[1024px]:grid-cols-3">
+          {Array.from({ length: REQUIRED_PHOTOS_PER_TYPE }, (_, index) => {
+            const savedPhoto = persistedPhotos[index];
+            const pendingPhoto = savedPhoto
+              ? undefined
+              : selected[index - persistedPhotos.length];
+
+            return (
+              <AfterPhotoSlot
+                key={`after-photo-slot-${index + 1}`}
+                number={index + 1}
+                photo={savedPhoto}
+                pendingPhoto={pendingPhoto}
+                pendingStatus={
+                  pendingPhoto
+                    ? pendingUploadStatuses[pendingPhoto.id] ?? "idle"
+                    : "idle"
+                }
+                progress={
+                  pendingPhoto && activeUpload?.photoId === pendingPhoto.id
+                    ? activeUpload.progress
+                    : undefined
+                }
+                disabled={isUploading}
+                onRemove={
+                  pendingPhoto
+                    ? () => removeSelectedPhoto(type, pendingPhoto.id)
+                    : undefined
+                }
+                onReplace={
+                  pendingPhoto
+                    ? () => startReplacingPhoto(type, pendingPhoto.id)
+                    : undefined
+                }
+                t={t}
+              />
+            );
+          })}
+        </ul>
+
+        {selected.length > 0 && (
+          <p className="text-sm text-muted-foreground" role="status">
+            {t("Selected photos are previews only. Upload them to save.")}
+          </p>
+        )}
+
+        {preparingPhotoType === type && (
+          <p className="text-sm font-medium" role="status" aria-live="polite">
+            <LoaderCircle className="mr-2 inline size-4 animate-spin" />
+            {t("Preparing {type} photos...", { type: pickerLabel })}
+          </p>
+        )}
+
+        {selected.length > 0 && (
+          <Button
+            type="button"
+            className="min-h-12 w-full whitespace-normal sm:w-auto"
+            disabled={isUploading || isPreparing}
+            aria-busy={currentUpload}
+            onClick={() => void uploadSelectedPhotos(type)}
+          >
+            {currentUpload ? (
+              <LoaderCircle className="animate-spin" aria-hidden="true" />
+            ) : (
+              <Upload aria-hidden="true" />
+            )}
+            {currentUpload
+              ? t("Uploading {type} photos...", { type: pickerLabel })
+              : t("Upload After Photos")}
+          </Button>
+        )}
+
+        {uploadErrors.after && (
+          <p
+            role="alert"
+            className="break-words text-sm text-destructive [overflow-wrap:anywhere]"
+          >
+            {uploadErrors.after}
+          </p>
+        )}
+        {persistedCount === REQUIRED_PHOTOS_PER_TYPE && (
+          <p
+            className="flex items-center gap-2 rounded-xl bg-emerald-600/10 p-3 text-sm font-medium text-emerald-800 dark:text-emerald-300"
+            role="status"
+            aria-live="polite"
+          >
+            <CircleCheck className="size-5 shrink-0" aria-hidden="true" />
+            {t("All three After photos are uploaded and saved.")}
+          </p>
+        )}
+      </section>
+    );
+  };
+
   return (
-    <Card className="min-w-0 overflow-hidden border-0 shadow-none p-2">
+    <Card className="min-w-0 overflow-hidden rounded-2xl border bg-card p-3 shadow-sm sm:p-4">
       <CardHeader
         className={`min-w-0 ${employeeLanguageClasses(language, "p-0 pb-2", "p-0 pb-2")}`}
       >
-        <CardTitle className="text-base">{t("Field Work")}</CardTitle>
+        <CardTitle className="text-lg">{t("Field Work")}</CardTitle>
       </CardHeader>
       <CardContent
         className={`min-w-0 ${employeeLanguageClasses(language, "space-y-4 p-0", "space-y-3 p-0")}`}
@@ -1698,26 +1883,50 @@ export default function EmployeeFieldWorkPanel({
             </ul>
           </div>
         )}
+        <EmployeeJobWorkflowWizard
+          enabled={enableWizard}
+          jobId={job._id}
+          steps={workflowSteps}
+          canContinue={(stepId) =>
+            stepId !== "before" ||
+            persistedCounts.before >= REQUIRED_PHOTOS_PER_TYPE
+          }
+          continueBlockedMessage="Save all three Before photos to continue to Perform Work."
+          navigationLocked={navigationLocked}
+          navigationLockedMessage="Wait for the photo upload to finish before changing steps or putting the job on hold."
+          onHold={onRequestHold}
+          holdDisabled={holdDisabled || navigationLocked}
+          holdDisabledMessage={
+            navigationLocked
+              ? "Wait for the photo upload to finish before changing steps or putting the job on hold."
+              : holdDisabled
+                ? "Save all three Before photos before putting this job on hold."
+                : undefined
+          }
+          holdPending={holdPending}
+        >
         <section
           id="employee-gps-verification"
           aria-labelledby="employee-gps-verification-title"
-          className="scroll-mt-24 space-y-4 rounded-2xl border bg-card p-4 sm:p-6"
+          className="scroll-mt-24 space-y-4 rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-900/40 sm:p-6"
         >
           <div className="flex items-start gap-3">
             <div className="mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
               <MapPin className="size-5" aria-hidden="true" />
             </div>
             <div className="min-w-0 flex-1 space-y-1">
-              <h2
+              <h3
                 id="employee-gps-verification-title"
                 className="text-lg font-semibold"
               >
                 {t("GPS Verification")}
-              </h2>
+              </h3>
               <p className="break-words text-sm leading-6 text-muted-foreground [overflow-wrap:anywhere]">
-                {t(
-                  "Stay within 20 m of the assigned ATM. The server checks your location again when you complete the job.",
-                )}
+                {enableWizard && isBranchJob
+                  ? t("Review the assigned Branch information below.")
+                  : t(
+                      "Stay within 20 m of the assigned ATM. The server checks your location again when you complete the job.",
+                    )}
               </p>
             </div>
             <span
@@ -1744,23 +1953,29 @@ export default function EmployeeFieldWorkPanel({
             </span>
           </div>
 
-          {atm && (
-            <div className="rounded-xl bg-foreground px-4 py-3 text-background">
-              <p className="text-xs font-medium opacity-75">
-                {t("Assigned ATM")}
-              </p>
-              <p className="mt-1 break-words text-base font-semibold [overflow-wrap:anywhere]">
-                {atm.clientAtmId || atm.atmId || atm.locationName || t("Not available")}
-              </p>
-              {(atm.locationName || atm.bank || atm.address) && (
-                <p className="mt-1 break-words text-sm opacity-80 [overflow-wrap:anywhere]">
-                  {[atm.locationName, atm.bank, atm.address]
-                    .filter(Boolean)
-                    .join(" · ")}
+          {enableWizard &&
+            (atm || targetDetails.name || targetDetails.identity) && (
+              <div className="rounded-xl bg-foreground px-4 py-3 text-background">
+                <p className="text-xs font-medium opacity-75">
+                  {t(isBranchJob ? "Assigned Branch" : "Assigned ATM")}
                 </p>
-              )}
-            </div>
-          )}
+                <p className="mt-1 break-words text-base font-semibold [overflow-wrap:anywhere]">
+                  {atm
+                    ? atm.clientAtmId ||
+                      atm.atmId ||
+                      atm.locationName ||
+                      t("Not available")
+                    : targetDetails.name ||
+                      targetDetails.identity ||
+                      t("Not available")}
+                </p>
+                {targetLocationDetails.filter(Boolean).length > 0 && (
+                  <p className="mt-1 break-words text-sm opacity-80 [overflow-wrap:anywhere]">
+                    {targetLocationDetails.filter(Boolean).join(" · ")}
+                  </p>
+                )}
+              </div>
+            )}
 
           {isBranchJob ? (
             <p
@@ -1783,7 +1998,7 @@ export default function EmployeeFieldWorkPanel({
           ) : null}
 
           {gps && (
-            <dl className="grid gap-3 sm:grid-cols-2">
+            <dl className="grid gap-3 sm:grid-cols-3">
               <div className="rounded-xl bg-muted/50 p-3">
                 <dt className="text-sm text-muted-foreground">
                   {t("Distance from ATM")}
@@ -1808,6 +2023,16 @@ export default function EmployeeFieldWorkPanel({
                 </dt>
                 <dd className="mt-1 text-lg font-semibold tabular-nums">
                   {t("±{accuracy} m", { accuracy: Math.round(gps.accuracy) })}
+                </dd>
+              </div>
+              <div className="rounded-xl bg-muted/50 p-3">
+                <dt className="text-sm text-muted-foreground">
+                  {t("Captured at")}
+                </dt>
+                <dd className="mt-1 break-words text-sm font-semibold leading-5 [overflow-wrap:anywhere]">
+                  {new Date(gps.capturedAtMs).toLocaleString(
+                    language === "ta" ? "ta-IN" : "en-IN",
+                  )}
                 </dd>
               </div>
             </dl>
@@ -1902,31 +2127,32 @@ export default function EmployeeFieldWorkPanel({
                   ? t("Retry GPS capture")
                   : t("Verify Location")}
             </Button>
-            {gps &&
+            {!enableWizard &&
+              gps &&
               gpsFreshness === "fresh" &&
               isGpsCaptureFresh(gps.capturedAtMs) &&
               withinRadius &&
               !isBranchJob && (
-              <Button
-                type="button"
-                variant="outline"
-                className="min-h-12 w-full whitespace-normal min-[480px]:w-auto"
-                onClick={() =>
-                  document
-                    .getElementById("employee-before-photos")
-                    ?.scrollIntoView({
-                      behavior: window.matchMedia(
-                        "(prefers-reduced-motion: reduce)",
-                      ).matches
-                        ? "auto"
-                        : "smooth",
-                      block: "start",
-                    })
-                }
-              >
-                {t("Continue to Before photos")}
-              </Button>
-            )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="min-h-12 w-full whitespace-normal min-[480px]:w-auto"
+                  onClick={() =>
+                    document
+                      .getElementById("employee-before-photos")
+                      ?.scrollIntoView({
+                        behavior: window.matchMedia(
+                          "(prefers-reduced-motion: reduce)",
+                        ).matches
+                          ? "auto"
+                          : "smooth",
+                        block: "start",
+                      })
+                  }
+                >
+                  {t("Continue to Before photos")}
+                </Button>
+              )}
           </div>
 
           {atm && canSubmitEmployeeATMLocationRequest(atm) && gps && (
@@ -1966,40 +2192,71 @@ export default function EmployeeFieldWorkPanel({
         <section
           id="employee-work-description"
           aria-labelledby="employee-work-description-title"
-          className="scroll-mt-24 space-y-4 rounded-2xl border bg-card p-4 sm:p-6"
+          className="scroll-mt-24 space-y-4 rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-900/40 sm:p-6"
         >
-          <div className="space-y-1">
-            <h2
-              id="employee-work-description-title"
-              className="text-lg font-semibold"
-            >
-              {t("Maintenance in progress")}
-            </h2>
-            <p className="text-sm leading-6 text-muted-foreground">
-              {t("Complete the requested work and record anything used.")}
-            </p>
+          <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
+            <div className="flex min-w-0 items-start gap-3">
+              <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
+                <ClipboardCheck className="size-5" aria-hidden="true" />
+              </span>
+              <div className="min-w-0 space-y-1">
+                <h3
+                  id="employee-work-description-title"
+                  className="text-lg font-semibold"
+                >
+                  {t("Maintenance in progress")}
+                </h3>
+                <p className="text-sm leading-6 text-muted-foreground">
+                  {t("Complete the requested work and record anything used.")}
+                </p>
+              </div>
+            </div>
+            <span className="rounded-full bg-primary/10 px-3 py-1.5 text-xs font-semibold text-primary">
+              {t("Work in progress")}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div className="rounded-xl border bg-background p-3">
+              <p className="text-xs text-muted-foreground">{t("GPS evidence")}</p>
+              <p className={`mt-1 text-sm font-semibold ${gps && gpsFreshness === "fresh" && withinRadius ? "text-emerald-700 dark:text-emerald-300" : ""}`}>
+                {gps && gpsFreshness === "fresh" && withinRadius
+                  ? t("Verified")
+                  : t("Not verified")}
+              </p>
+            </div>
+            <div className="rounded-xl border bg-background p-3">
+              <p className="text-xs text-muted-foreground">{t("Before photos")}</p>
+              <p className="mt-1 text-sm font-semibold tabular-nums">
+                {persistedCounts.before}/{REQUIRED_PHOTOS_PER_TYPE}
+              </p>
+            </div>
           </div>
 
           {workDescription}
-
-          {(materials || additionalWorkers) && (
+          {!enableWizard && (materials || additionalWorkers) && (
             <div className="grid min-w-0 gap-4 lg:grid-cols-2">
               {materials && (
                 <section
                   aria-labelledby="employee-materials-title"
-                  className="min-w-0 overflow-hidden rounded-xl border bg-background p-3 sm:p-4"
+                  className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-background p-3 dark:border-slate-800 sm:p-4"
                 >
-                  <h3
-                    id="employee-materials-title"
-                    className="mb-2 text-base font-semibold"
-                  >
-                    {t("Materials Used")}
-                  </h3>
+                  <div className="mb-3 flex items-center gap-2">
+                    <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                      <Package className="size-4" aria-hidden="true" />
+                    </span>
+                    <h3
+                      id="employee-materials-title"
+                      className="text-base font-semibold"
+                    >
+                      {t("Materials Used")}
+                    </h3>
+                  </div>
                   {materials}
                 </section>
               )}
               {additionalWorkers && (
-                <div className="min-w-0 overflow-hidden rounded-xl border bg-background">
+                <div className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-background dark:border-slate-800">
                   {additionalWorkers}
                 </div>
               )}
@@ -2007,28 +2264,153 @@ export default function EmployeeFieldWorkPanel({
           )}
         </section>
 
-        <section aria-label={t("After photos")}>
-          {renderPhotoSection(photoTypes[1])}
-        </section>
+        {enableWizard && (
+          <section
+            aria-labelledby="employee-materials-workers-title"
+            className="space-y-4 rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-900/40 sm:p-6"
+          >
+            <div className="space-y-1">
+              <h3
+                id="employee-materials-workers-title"
+                className="text-lg font-semibold"
+              >
+                {t("Materials & Additional Workers")}
+              </h3>
+              <p className="text-sm leading-6 text-muted-foreground">
+                {t("Materials and additional workers are optional.")}
+              </p>
+            </div>
+            <div className="grid min-w-0 gap-4 lg:grid-cols-2">
+              {materials && (
+                <section
+                  aria-labelledby="employee-materials-title"
+                  className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-background p-3 dark:border-slate-800 sm:p-4"
+                >
+                  <div className="mb-3 flex items-center gap-2">
+                    <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                      <Package className="size-4" aria-hidden="true" />
+                    </span>
+                    <h4
+                      id="employee-materials-title"
+                      className="text-base font-semibold"
+                    >
+                      {t("Materials Used")}
+                    </h4>
+                  </div>
+                  {materials}
+                </section>
+              )}
+              {additionalWorkers && (
+                <div className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-background dark:border-slate-800">
+                  {additionalWorkers}
+                </div>
+              )}
+            </div>
+          </section>
+        )}
 
-        <details
-          open={expandedStep === "review"}
-          onToggle={(event) => {
-            if (event.currentTarget.open) setExpandedStep("review");
-            else if (expandedStep === "review") setExpandedStep(null);
-          }}
-          className="border-y border-border"
+        {renderAfterPhotoStep()}
+
+        <section
+          aria-labelledby="employee-job-completion-review-title"
+          className="space-y-4 rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-900/40 sm:p-6"
         >
-          <summary className="flex min-h-12 cursor-pointer items-center justify-between gap-3 py-2 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            {t("Review and complete")}
-            {evidenceComplete && (
-              <Check
-                className="size-4 shrink-0 text-emerald-700 dark:text-emerald-300"
-                aria-label={t("Validated")}
-              />
+          <header className="flex min-w-0 items-center gap-3">
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                <ClipboardCheck className="size-4" aria-hidden="true" />
+              </span>
+              <h3
+                id="employee-job-completion-review-title"
+                className="min-w-0 break-words text-lg font-semibold [overflow-wrap:anywhere]"
+              >
+                {t("Job Completion Review")}
+              </h3>
+            </span>
+          </header>
+          <div className="space-y-4">
+            {enableWizard && (
+              <section className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-950/40">
+              <h4 className="text-sm font-semibold">{t("Job information")}</h4>
+              <p className="mt-1 break-words text-sm font-medium [overflow-wrap:anywhere]">
+                {job.title}
+              </p>
+              {job.description && (
+                <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-muted-foreground [overflow-wrap:anywhere]">
+                  {job.description}
+                </p>
+              )}
+              {complaint && (
+                <div className="mt-3 space-y-1">
+                  <p className="text-sm font-medium">{t("Complaint")}</p>
+                  {complaint.title && (
+                    <p className="text-sm">{complaint.title}</p>
+                  )}
+                  {complaint.description && (
+                    <p className="whitespace-pre-wrap break-words text-sm leading-6 text-muted-foreground [overflow-wrap:anywhere]">
+                      {complaint.description}
+                    </p>
+                  )}
+                </div>
+              )}
+              </section>
             )}
-          </summary>
-          <div className="space-y-4 pb-4 pt-2">
+            <div className="grid grid-cols-2 gap-2">
+              <div
+                className={`rounded-xl border p-3 ${
+                  gps && gpsFreshness === "fresh" && withinRadius
+                    ? "border-emerald-500/30 bg-emerald-50 text-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200"
+                    : "border-amber-500/30 bg-amber-50 text-amber-900 dark:bg-amber-950/30 dark:text-amber-200"
+                }`}
+              >
+                <p className="text-xs font-medium">{t("GPS evidence")}</p>
+                <p className="mt-1 text-sm font-semibold">
+                  {gps && gpsFreshness === "fresh" && withinRadius
+                    ? t("Verified")
+                    : t("Not verified")}
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-950/40">
+                <p className="text-xs font-medium text-muted-foreground">{t("Materials Used")}</p>
+                <p className="mt-1 text-lg font-semibold tabular-nums">{recordedMaterials.length}</p>
+                {recordedMaterials.length > 0 && (
+                  <p className="mt-1 line-clamp-2 break-words text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                    {recordedMaterials
+                      .slice(0, 3)
+                      .map((entry) => `${entry.itemNameSnapshot} · ${entry.quantity} ${entry.unitSnapshot}`)
+                      .join(", ")}
+                  </p>
+                )}
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-950/40">
+                <p className="text-xs font-medium text-muted-foreground">{t("Additional Workers")}</p>
+                <p className="mt-1 text-lg font-semibold tabular-nums">{recordedAdditionalWorkers.length}</p>
+                {recordedAdditionalWorkers.length > 0 && (
+                  <p className="mt-1 line-clamp-2 break-words text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                    {recordedAdditionalWorkers
+                      .slice(0, 3)
+                      .map((worker) => `${worker.workerType} · ${worker.quantity}`)
+                      .join(", ")}
+                  </p>
+                )}
+              </div>
+              {photoTypes.map(({ type, title }) => (
+                <div
+                  key={`review-count-${type}`}
+                  className={`rounded-xl border p-3 ${
+                    persistedCounts[type] >= REQUIRED_PHOTOS_PER_TYPE
+                      ? "border-emerald-500/30 bg-emerald-50 text-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200"
+                      : "border-amber-500/30 bg-amber-50 text-amber-900 dark:bg-amber-950/30 dark:text-amber-200"
+                  }`}
+                >
+                  <p className="text-xs font-medium">{t(title)}</p>
+                  <p className="mt-1 text-lg font-semibold tabular-nums">
+                    {Math.min(REQUIRED_PHOTOS_PER_TYPE, persistedCounts[type])}/
+                    {REQUIRED_PHOTOS_PER_TYPE}
+                  </p>
+                </div>
+              ))}
+            </div>
             {!evidenceComplete && (
               <section
                 aria-label={t("Missing photo evidence")}
@@ -2065,6 +2447,122 @@ export default function EmployeeFieldWorkPanel({
                 </ul>
               </section>
             )}
+
+            {enableWizard &&
+              (!gpsReady ||
+              !evidenceComplete ||
+              isUploading ||
+              pendingIntentRecords.length > 0 ||
+                cleaningDetailsMissing) && (
+              <section
+                aria-label={t("Missing requirements")}
+                className="space-y-2 rounded-xl border border-amber-500/30 bg-amber-50 p-3 text-amber-950 dark:bg-amber-950/30 dark:text-amber-100"
+              >
+                <h3 className="text-sm font-semibold">
+                  {t("Missing requirements")}
+                </h3>
+                <ul className="list-disc space-y-1 pl-5 text-sm">
+                  {!gpsReady && (
+                    <li>
+                      {isBranchJob
+                        ? t(
+                            "The current GPS completion check requires an ATM target. Branch-only GPS completion is not supported.",
+                          )
+                        : !hasAtmCoordinates
+                          ? t(
+                              "ATM location is not configured. Acquire your current location and submit it for Admin or SuperAdmin approval before completing this job.",
+                            )
+                          : gps && gpsFreshness === "stale"
+                            ? t(
+                                "GPS location is older than 2 minutes. Capture GPS again before completing the job.",
+                              )
+                            : gps &&
+                                gpsFreshness === "fresh" &&
+                                distance !== null &&
+                                !withinRadius
+                              ? t(
+                                  "Move within 20 m of the ATM and refresh your location to continue.",
+                                )
+                              : t(
+                                  "Get your current location to complete this job.",
+                                )}
+                    </li>
+                  )}
+                  {photoTypes
+                    .filter(
+                      ({ type }) =>
+                        persistedCounts[type] < REQUIRED_PHOTOS_PER_TYPE,
+                    )
+                    .map(({ type }) => (
+                      <li key={`missing-${type}`}>
+                        {t(
+                          "{type}: {count}/{required} saved; {remaining} remaining",
+                          {
+                            type: t(type === "before" ? "Before" : "After"),
+                            count: Math.min(
+                              REQUIRED_PHOTOS_PER_TYPE,
+                              persistedCounts[type],
+                            ),
+                            required: REQUIRED_PHOTOS_PER_TYPE,
+                            remaining: Math.max(
+                              0,
+                              REQUIRED_PHOTOS_PER_TYPE - persistedCounts[type],
+                            ),
+                          },
+                        )}
+                      </li>
+                    ))}
+                  {isUploading && <li>{t("Photo upload is in progress.")}</li>}
+                  {pendingIntentRecords.length > 0 && (
+                    <li>{t("Some uploaded photos are awaiting finalization.")}</li>
+                  )}
+                  {cleaningDetailsMissing && (
+                    <li>
+                      {actualCleanerType === "OUTSOURCED"
+                        ? t("Enter the outsourced cleaner's name.")
+                        : t("Select a cleaner type to complete this cleaning job.")}
+                    </li>
+                  )}
+                </ul>
+              </section>
+            )}
+
+            <section
+              aria-label={t("Completion readiness")}
+              className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-950/40"
+            >
+              <h3 className="text-sm font-semibold">{t("Completion readiness")}</h3>
+              <ul className="mt-2 space-y-2 text-sm">
+                <li className="flex items-center justify-between gap-3">
+                  <span className="text-muted-foreground">{t("GPS evidence")}</span>
+                  <span className={gpsReady ? "font-semibold text-emerald-700 dark:text-emerald-300" : "font-semibold text-amber-700 dark:text-amber-300"}>
+                    {gpsReady
+                      ? t("Ready")
+                      : t("Required")}
+                  </span>
+                </li>
+                <li className="flex items-center justify-between gap-3">
+                  <span className="text-muted-foreground">{t("Photo evidence")}</span>
+                  <span className={evidenceComplete ? "font-semibold text-emerald-700 dark:text-emerald-300" : "font-semibold text-amber-700 dark:text-amber-300"}>
+                    {evidenceComplete ? t("Ready") : t("Incomplete")}
+                  </span>
+                </li>
+                {enableWizard && isCleaningJob && (
+                  <li className="flex items-center justify-between gap-3">
+                    <span className="text-muted-foreground">{t("Cleaner type")}</span>
+                    <span className={cleaningDetailsMissing ? "font-semibold text-amber-700 dark:text-amber-300" : "font-semibold text-emerald-700 dark:text-emerald-300"}>
+                      {cleaningDetailsMissing ? t("Required") : t("Ready")}
+                    </span>
+                  </li>
+                )}
+                {isUploading && (
+                  <li className="flex items-center justify-between gap-3">
+                    <span className="text-muted-foreground">{t("Photo upload")}</span>
+                    <span className="font-semibold text-primary">{t("In progress")}</span>
+                  </li>
+                )}
+              </ul>
+            </section>
 
             <JobPhotoGallery
               beforePhotos={job.beforePhotos}
@@ -2121,7 +2619,8 @@ export default function EmployeeFieldWorkPanel({
                 )}
             </div>
           </div>
-        </details>
+        </section>
+        </EmployeeJobWorkflowWizard>
       </CardContent>
 
       <Dialog

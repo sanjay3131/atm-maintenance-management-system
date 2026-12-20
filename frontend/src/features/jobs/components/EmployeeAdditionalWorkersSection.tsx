@@ -276,7 +276,7 @@ export default function EmployeeAdditionalWorkersSection({
   };
 
   return (
-    <Card className="min-w-0 overflow-hidden border-0 shadow-none">
+    <Card className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-none dark:border-slate-800 dark:bg-slate-950/40">
       <CardHeader
         className={employeeLanguageClasses(
           language,
@@ -291,7 +291,7 @@ export default function EmployeeAdditionalWorkersSection({
               {t("External workers who accompanied you on this Job.")}
             </p>
           </div>
-          <span className="shrink-0 text-sm tabular-nums text-muted-foreground">
+          <span className="shrink-0 rounded-full bg-primary/10 px-2.5 py-1 text-sm font-semibold tabular-nums text-primary">
             {workers.length}/20
           </span>
         </div>
@@ -367,9 +367,9 @@ export default function EmployeeAdditionalWorkersSection({
         )}
 
         {workers.length === 0 ? (
-          <p className="py-2 text-sm text-muted-foreground">
+          <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-3 py-4 text-center text-sm text-muted-foreground dark:border-slate-700 dark:bg-slate-900/50">
             {t("No additional workers have been recorded.")}
-          </p>
+          </div>
         ) : (
           <ul className="divide-y border-y border-border">
             {workers.map((worker) => (
@@ -453,7 +453,7 @@ export default function EmployeeAdditionalWorkersSection({
 
         {formMode && (
           <form
-            className="space-y-4 rounded-lg border border-border p-3 sm:p-4"
+            className="space-y-4 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-900/60 sm:p-4"
             onSubmit={submitWorker}
           >
             <h3 className="text-sm font-semibold">
