@@ -60,44 +60,36 @@ export type EmployeeWorkflowStageState =
   | "needs-attention";
 
 export interface EmployeeWorkflowStage {
-  id:
-    | "gps"
-    | "before"
-    | "work"
-    | "materials-workers"
-    | "after"
-    | "review";
+  id: "gps" | "before" | "work" | "after" | "review";
   label:
     | "GPS Verification"
-    | "Before Photos"
+    | "Before Maintenance Photos"
     | "Maintenance Work"
-    | "Materials & Additional Workers"
-    | "After Photos"
+    | "After Maintenance Photos"
     | "Review & Complete";
   state: EmployeeWorkflowStageState;
 }
 
 export function getEmployeeGpsWorkflowStatus({
-  isBranchJob,
-  hasAtmCoordinates,
+  hasTargetCoordinates,
   hasCapture,
   isFresh,
   distance,
   isLocating,
   hasError,
+  isVerified,
 }: {
-  isBranchJob: boolean;
-  hasAtmCoordinates: boolean;
+  hasTargetCoordinates: boolean;
   hasCapture: boolean;
   isFresh: boolean;
   distance: number | null;
   isLocating: boolean;
   hasError: boolean;
+  isVerified: boolean;
 }): EmployeeWorkflowStageState {
+  if (!hasTargetCoordinates || hasError) return "needs-attention";
+  if (isVerified) return "completed";
   if (
-    isBranchJob ||
-    !hasAtmCoordinates ||
-    hasError ||
     (hasCapture &&
       (!isFresh || distance === null || distance > 20))
   ) {
@@ -125,10 +117,9 @@ export function getEmployeeWorkflowStages(
       job.status === "APPROVED" || job.status === "CLOSED") {
     return [
       { id: "gps", label: "GPS Verification", state: "completed" },
-      { id: "before", label: "Before Photos", state: "completed" },
+      { id: "before", label: "Before Maintenance Photos", state: "completed" },
       { id: "work", label: "Maintenance Work", state: "completed" },
-      { id: "materials-workers", label: "Materials & Additional Workers", state: "completed" },
-      { id: "after", label: "After Photos", state: "completed" },
+      { id: "after", label: "After Maintenance Photos", state: "completed" },
       { id: "review", label: "Review & Complete", state: "completed" },
     ];
   }
@@ -136,10 +127,17 @@ export function getEmployeeWorkflowStages(
   if (job.status === "ON_HOLD") {
     return [
       { id: "gps", label: "GPS Verification", state: "needs-attention" },
-      { id: "before", label: "Before Photos", state: photoState(before) },
+      {
+        id: "before",
+        label: "Before Maintenance Photos",
+        state: photoState(before),
+      },
       { id: "work", label: "Maintenance Work", state: "in-progress" },
-      { id: "materials-workers", label: "Materials & Additional Workers", state: "not-started" },
-      { id: "after", label: "After Photos", state: photoState(after) },
+      {
+        id: "after",
+        label: "After Maintenance Photos",
+        state: photoState(after),
+      },
       { id: "review", label: "Review & Complete", state: "needs-attention" },
     ];
   }
@@ -147,20 +145,30 @@ export function getEmployeeWorkflowStages(
   if (job.status === "IN_PROGRESS") {
     return [
       { id: "gps", label: "GPS Verification", state: "not-started" },
-      { id: "before", label: "Before Photos", state: photoState(before) },
+      {
+        id: "before",
+        label: "Before Maintenance Photos",
+        state: photoState(before),
+      },
       { id: "work", label: "Maintenance Work", state: "in-progress" },
-      { id: "materials-workers", label: "Materials & Additional Workers", state: "not-started" },
-      { id: "after", label: "After Photos", state: photoState(after) },
+      {
+        id: "after",
+        label: "After Maintenance Photos",
+        state: photoState(after),
+      },
       { id: "review", label: "Review & Complete", state: "needs-attention" },
     ];
   }
 
   return [
     { id: "gps", label: "GPS Verification", state: "not-started" },
-    { id: "before", label: "Before Photos", state: "not-started" },
+    {
+      id: "before",
+      label: "Before Maintenance Photos",
+      state: "not-started",
+    },
     { id: "work", label: "Maintenance Work", state: "not-started" },
-    { id: "materials-workers", label: "Materials & Additional Workers", state: "not-started" },
-    { id: "after", label: "After Photos", state: "not-started" },
+    { id: "after", label: "After Maintenance Photos", state: "not-started" },
     { id: "review", label: "Review & Complete", state: "not-started" },
   ];
 }

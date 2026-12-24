@@ -4,6 +4,12 @@ import { LoaderCircle, PackagePlus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import ConfirmMaterialUsageRemovalDialog from "./ConfirmMaterialUsageRemovalDialog";
 import {
   Select,
@@ -84,6 +90,7 @@ export default function EmployeeMaterialUsageSection({
 }) {
   const { t, language } = useEmployeeLanguage();
   const canRecord = job.status === "IN_PROGRESS";
+  const [isRecordDialogOpen, setIsRecordDialogOpen] = useState(false);
   const [itemId, setItemId] = useState("");
   const [quantity, setQuantity] = useState("1");
   const [validationError, setValidationError] = useState("");
@@ -153,6 +160,7 @@ export default function EmployeeMaterialUsageSection({
         onSuccess: () => {
           setItemId("");
           setQuantity("1");
+          setIsRecordDialogOpen(false);
           toast.success(t("Material usage recorded."));
         },
         onError: (error) => toast.error(getCreateError(error, t)),
@@ -164,12 +172,46 @@ export default function EmployeeMaterialUsageSection({
     <>
       {canRecord && (
         <Card className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-none dark:border-slate-800 dark:bg-slate-950/40">
-          <CardHeader className={employeeLanguageClasses(language, "p-4 pb-3 sm:p-5 sm:pb-3", "p-3 pb-2 sm:p-4 sm:pb-2")}>
+          <CardHeader
+            className={employeeLanguageClasses(
+              language,
+              "flex flex-row items-center justify-between gap-3 p-4 sm:p-5",
+              "flex flex-col items-stretch gap-3 p-3 sm:p-4",
+            )}
+          >
             <CardTitle>{t("Record materials used")}</CardTitle>
+            <Button
+              type="button"
+              className="min-h-11 w-full shrink-0 sm:w-auto"
+              onClick={() => setIsRecordDialogOpen(true)}
+            >
+              <PackagePlus aria-hidden="true" />
+              {t("Add Material")}
+            </Button>
           </CardHeader>
-          <CardContent className={employeeLanguageClasses(language, "min-w-0 space-y-4 p-4 pt-0 sm:p-5 sm:pt-0", "min-w-0 space-y-3 p-3 pt-0 sm:p-4 sm:pt-0")}>
+        </Card>
+      )}
+
+      {canRecord && (
+        <Dialog
+          open={isRecordDialogOpen}
+          onOpenChange={(open) => {
+            if (createMutation.isPending) return;
+            setIsRecordDialogOpen(open);
+            if (!open) {
+              setItemId("");
+              setQuantity("1");
+              setValidationError("");
+            }
+          }}
+        >
+          <DialogContent className="max-h-[95dvh] w-[calc(100vw-1rem)] max-w-lg overflow-y-auto">
+            <DialogTitle>{t("Record materials used")}</DialogTitle>
+            <DialogDescription className="mt-2">
+              {t("Select an Item")}
+            </DialogDescription>
             <form
-              className={`grid min-w-0 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-900/60 sm:p-4 2xl:grid-cols-[minmax(0,1fr)_minmax(8rem,0.4fr)_auto] 2xl:items-end ${employeeLanguageClasses(language, "", "2xl:grid-cols-1")}`}
+              className="mt-4 grid min-w-0 gap-3"
               onSubmit={recordMaterial}
             >
               <div className="min-w-0 space-y-2">
@@ -280,34 +322,50 @@ export default function EmployeeMaterialUsageSection({
                 />
               </div>
 
-              <Button
-                type="submit"
-                className={employeeLanguageClasses(language, "min-h-11 w-full sm:w-auto", "min-h-11 h-auto w-full whitespace-normal py-3 leading-5 sm:w-auto")}
-                disabled={
-                  createMutation.isPending ||
-                  itemsQuery.isLoading ||
-                  itemsQuery.isError ||
-                  (itemsQuery.data?.length ?? 0) === 0
-                }
-              >
-                {createMutation.isPending ? (
-                  <LoaderCircle className="animate-spin" />
-                ) : (
-                  <PackagePlus />
-                )}
-                {createMutation.isPending ? t("Recording...") : t("Add Material")}
-              </Button>
+              <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="min-h-11 w-full sm:w-auto"
+                  disabled={createMutation.isPending}
+                  onClick={() => {
+                    setIsRecordDialogOpen(false);
+                    setItemId("");
+                    setQuantity("1");
+                    setValidationError("");
+                  }}
+                >
+                  {t("Cancel")}
+                </Button>
+                <Button
+                  type="submit"
+                  className="min-h-11 w-full sm:w-auto"
+                  disabled={
+                    createMutation.isPending ||
+                    itemsQuery.isLoading ||
+                    itemsQuery.isError ||
+                    (itemsQuery.data?.length ?? 0) === 0
+                  }
+                >
+                  {createMutation.isPending ? (
+                    <LoaderCircle className="animate-spin" />
+                  ) : (
+                    <PackagePlus />
+                  )}
+                  {createMutation.isPending ? t("Recording...") : t("Add Material")}
+                </Button>
+              </div>
               {validationError && (
                 <p
-                  className="text-sm text-destructive sm:col-span-3"
+                  className="text-sm text-destructive"
                   role="alert"
                 >
                   {validationError}
                 </p>
               )}
             </form>
-          </CardContent>
-        </Card>
+          </DialogContent>
+        </Dialog>
       )}
 
       {usageQuery.isLoading && (!canRecord || showEmpty) && (

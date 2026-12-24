@@ -1440,7 +1440,6 @@ export default function CreateJobForm({
                 {branchVerificationMessage}
               </p>
             )}
-
             {branchesQuery.isLoading && (
               <p className="mt-2 text-sm text-muted-foreground" role="status">
                 Loading active branches...
@@ -1680,6 +1679,7 @@ export default function CreateJobForm({
             onChange={(event) => {
               setAssignEmployeeNow(event.target.checked);
               setEmployeeSelectionError("");
+              setBranchVerificationMessage("");
             }}
             disabled={isWorkflowBusy}
             className="size-4 rounded border-input"

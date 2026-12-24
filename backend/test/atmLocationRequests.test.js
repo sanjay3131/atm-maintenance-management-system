@@ -420,7 +420,13 @@ async function withHarness(
   };
   ATMLocationRequest.findOne = async (filter) => {
     const request = state.requests.get(String(filter._id));
-    return request?.status === filter.status ? request : null;
+    return request &&
+      Object.entries(filter).every(([key, value]) =>
+        String(request[key]?._id ?? request[key]) ===
+        String(value?._id ?? value),
+      )
+      ? request
+      : null;
   };
   ATMLocationRequest.findOneAndUpdate = async (filter, update) => {
     const request = state.requests.get(String(filter._id));

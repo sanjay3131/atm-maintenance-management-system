@@ -42,12 +42,31 @@ async function withJobMocks(
     status = "IN_PROGRESS",
     locationConfigured = true,
     coordinates = [0, 0],
+    targetType = "ATM",
   },
   callback,
 ) {
+  const branchId = "64b000000000000000000004";
   const job = {
     _id: jobId,
-    atmId,
+    ...(targetType === "BRANCH"
+      ? {
+          targetType,
+          branchId,
+          branchSnapshot: {
+            branchId,
+            branchCode: "BR-001",
+            branchName: "Central Branch",
+            address: "10 Main Road",
+            city: "Example City",
+            bankId: "64b000000000000000000005",
+            bankName: "Example Bank",
+            locationConfigured: true,
+            location: { type: "Point", coordinates },
+            capturedAt: new Date("2026-12-10T10:00:00.000Z"),
+          },
+        }
+      : { atmId }),
     assignedEmployeeId: employeeUserId,
     status,
     beforePhotos: Array.from(
@@ -66,7 +85,7 @@ async function withJobMocks(
   };
   const atm = {
     locationConfigured,
-    location: { coordinates },
+    location: { type: "Point", coordinates },
   };
   const historyEntries = [];
   const countQueries = [];
@@ -208,6 +227,24 @@ test("completes a Job when it has at least three valid photos of each type", asy
       assert.ok(job.employeeGpsAtCompletion.timestamp instanceof Date);
       assert.equal(job.gpsValidated, true);
       assert.equal(historyEntries.length, 1);
+    },
+  );
+});
+
+test("completes a Branch Job when it has at least three valid photos of each type", async () => {
+  await withJobMocks(
+    { beforeCount: 3, afterCount: 3, targetType: "BRANCH" },
+    async ({ job, historyEntries, countQueries }) => {
+      const result = await invoke(completeJob, completionRequest());
+
+      assert.equal(result.error, undefined);
+      assert.equal(result.statusCode, 200);
+      assert.equal(job.status, "COMPLETED");
+      assert.ok(job.completedAt instanceof Date);
+      assert.equal(job.gpsValidated, true);
+      assert.equal(historyEntries.length, 1);
+      assert.ok(countQueries.every((query) => query.jobId === jobId));
+      assert.equal(job.atmId, undefined);
     },
   );
 });

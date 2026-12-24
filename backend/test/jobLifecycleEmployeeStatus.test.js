@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import mongoose from "mongoose";
 import { authorizeRoles } from "../src/middlewares/role.middleware.js";
 import ATM from "../src/modules/atms/atm.model.js";
+import Branch from "../src/modules/branches/branch.model.js";
 import Employee from "../src/modules/employees/employee.model.js";
 import Job from "../src/modules/jobs/jobs.model.js";
 import JobHistory from "../src/modules/jobs/jobHistory.model.js";
@@ -24,6 +25,7 @@ import {
 
 const jobId = "64b000000000000000000091";
 const atmId = "64b000000000000000000092";
+const branchId = "64b000000000000000000099";
 const employeeId = "64b000000000000000000093";
 const employeeUserId = "64b000000000000000000094";
 const nextEmployeeId = "64b000000000000000000095";
@@ -83,9 +85,30 @@ const snapshotJob = (job) =>
     ]),
   );
 
-const makeJob = (status, recurringMaintenance) => ({
+const makeBranchSnapshot = (locationConfigured = true, coordinates = [0, 0]) => ({
+  branchId,
+  branchCode: "BR-001",
+  branchName: "Central Branch",
+  address: "10 Main Road",
+  city: "Example City",
+  bankId: "64b000000000000000000091",
+  bankName: "Example Bank",
+  locationConfigured,
+  ...(locationConfigured
+    ? { location: { type: "Point", coordinates } }
+    : {}),
+  capturedAt: new Date("2026-10-01T09:00:00.000Z"),
+});
+
+const makeJob = (status, recurringMaintenance, branchTarget) => ({
   _id: jobId,
-  atmId,
+  ...(branchTarget
+    ? {
+        targetType: "BRANCH",
+        branchId,
+        branchSnapshot: branchTarget.snapshot,
+      }
+    : { targetType: "ATM", atmId }),
   ...(recurringMaintenance ? { recurringMaintenance } : {}),
   assignedEmployeeId: employeeUserId,
   assignedBy: adminId,
@@ -124,7 +147,7 @@ const makeEmployee = (status, linkedUserStatus = "active", userId = employeeUser
   },
 });
 
-const employeeRequest = (status) => ({
+const employeeRequest = (status, gpsOverrides = {}) => ({
   params: { id: jobId },
   body:
     status === "IN_PROGRESS"
@@ -134,6 +157,7 @@ const employeeRequest = (status) => ({
             longitude: 0,
             accuracy: 5,
             capturedAtMs: Date.now(),
+            ...gpsOverrides,
           },
         }
       : {},
@@ -147,19 +171,22 @@ async function withLifecycleMocks(
     employeeStatus = "active",
     userStatus = "active",
     recurringMaintenance,
+    branchTarget,
     existingCleaningRecord = null,
     cleaningRecordCreateError,
   },
   callback,
 ) {
-  const job = makeJob(status, recurringMaintenance);
+  const job = makeJob(status, recurringMaintenance, branchTarget);
   const atm = {
     _id: atmId,
     locationConfigured: true,
-    location: { coordinates: [0, 0] },
+    location: { type: "Point", coordinates: [0, 0] },
     assignedEmployeeId: [employeeId],
   };
   const historyEntries = [];
+  let atmLookupCount = 0;
+  let branchLookupCount = 0;
   const employeeLookups = [];
   const notifications = [];
   const notificationTransactionStates = [];
@@ -211,6 +238,7 @@ async function withLifecycleMocks(
     [JobHistory, "create", JobHistory.create],
     [JobPhoto, "countDocuments", JobPhoto.countDocuments],
     [ATM, "findById", ATM.findById],
+    [Branch, "findById", Branch.findById],
     [Employee, "find", Employee.find],
     [Employee, "findOne", Employee.findOne],
     [User, "find", User.find],
@@ -242,7 +270,16 @@ async function withLifecycleMocks(
       ).then(resolve, reject);
     },
   });
-  ATM.findById = () => makeQuery(atm);
+  ATM.findById = () => {
+    atmLookupCount += 1;
+    return makeQuery(atm);
+  };
+  Branch.findById = (id) => {
+    branchLookupCount += 1;
+    return makeQuery(
+      id === branchId ? branchTarget?.currentBranch ?? null : null,
+    );
+  };
   Employee.find = (filter) => {
     if (session.inTransaction) realtimeLookupsInTransaction.push(filter);
     return {
@@ -328,6 +365,8 @@ async function withLifecycleMocks(
     await callback({
       job,
       historyEntries,
+      getATMLookupCount: () => atmLookupCount,
+      getBranchLookupCount: () => branchLookupCount,
       employeeLookups,
       notifications,
       notificationTransactionStates,
@@ -335,6 +374,7 @@ async function withLifecycleMocks(
       createdCleaningRecords,
       transactionWrites,
       session,
+      atm,
     });
   } finally {
     for (const [target, key, original] of originals.reverse()) {
@@ -423,6 +463,235 @@ test("non-cleaning completion works without cleaner fields and preserves Admin n
             dedupeKey.startsWith(`job:${jobId}:completed:`),
         ),
       );
+    },
+  );
+});
+
+test("ATM employee completion accepts the inclusive rounded 20 metre boundary", async () => {
+  await withLifecycleMocks(
+    { status: "IN_PROGRESS" },
+    async ({ job, historyEntries }) => {
+      const result = await invoke(
+        completeJob,
+        employeeRequest("IN_PROGRESS", { longitude: 0.00018 }),
+      );
+
+      assert.equal(result.error, undefined);
+      assert.equal(job.status, "COMPLETED");
+      assert.equal(job.gpsDistance, 20);
+      assert.equal(historyEntries[0].details.targetType, "ATM");
+    },
+  );
+});
+
+test("ATM employee completion rejects GPS outside the permitted radius", async () => {
+  await withLifecycleMocks(
+    { status: "IN_PROGRESS" },
+    async ({ job, historyEntries }) => {
+      const result = await invoke(
+        completeJob,
+        employeeRequest("IN_PROGRESS", { longitude: 0.00019 }),
+      );
+
+      assert.equal(result.error?.statusCode, 403);
+      assert.match(result.error.message, /away from the ATM/);
+      assert.equal(job.status, "IN_PROGRESS");
+      assert.equal(job.saveCalls, 0);
+      assert.deepEqual(historyEntries, []);
+    },
+  );
+});
+
+test("ATM employee completion rejects missing configured coordinates", async () => {
+  await withLifecycleMocks(
+    { status: "IN_PROGRESS" },
+    async ({ job, historyEntries, atm }) => {
+      atm.locationConfigured = false;
+      const result = await invoke(
+        completeJob,
+        employeeRequest("IN_PROGRESS"),
+      );
+
+      assert.equal(result.error?.statusCode, 400);
+      assert.match(result.error.message, /ATM location is not configured/);
+      assert.equal(job.status, "IN_PROGRESS");
+      assert.equal(job.saveCalls, 0);
+      assert.deepEqual(historyEntries, []);
+    },
+  );
+});
+
+test("Branch completion uses the configured immutable snapshot without an ATM lookup", async () => {
+  await withLifecycleMocks(
+    {
+      status: "IN_PROGRESS",
+      branchTarget: {
+        snapshot: makeBranchSnapshot(true, [0, 0]),
+        currentBranch: {
+          _id: branchId,
+          locationConfigured: true,
+          location: { type: "Point", coordinates: [80, 13] },
+        },
+      },
+    },
+    async ({ job, historyEntries, getATMLookupCount, getBranchLookupCount }) => {
+      const request = employeeRequest("IN_PROGRESS");
+      const result = await invoke(completeJob, request);
+
+      assert.equal(result.error, undefined);
+      assert.equal(result.statusCode, 200);
+      assert.equal(job.status, "COMPLETED");
+      assert.equal(getATMLookupCount(), 0);
+      assert.equal(getBranchLookupCount(), 0);
+      assert.equal(job.gpsDistance, 0);
+      assert.equal(job.employeeGpsAtCompletion.latitude, 0);
+      assert.equal(job.employeeGpsAtCompletion.longitude, 0);
+      assert.equal(historyEntries[0].details.targetType, "BRANCH");
+      assert.equal(historyEntries[0].details.locationSource, "BRANCH_SNAPSHOT");
+      assert.deepEqual(historyEntries[0].details.branchLocation, {
+        latitude: 0,
+        longitude: 0,
+      });
+      assert.equal(historyEntries[0].details.atmLocation, undefined);
+    },
+  );
+});
+
+test("Branch employee completion accepts the inclusive rounded 20 metre boundary", async () => {
+  await withLifecycleMocks(
+    {
+      status: "IN_PROGRESS",
+      branchTarget: {
+        snapshot: makeBranchSnapshot(true, [0, 0.00018]),
+      },
+    },
+    async ({ job, historyEntries, getATMLookupCount }) => {
+      const result = await invoke(
+        completeJob,
+        employeeRequest("IN_PROGRESS"),
+      );
+
+      assert.equal(result.error, undefined);
+      assert.equal(job.status, "COMPLETED");
+      assert.equal(job.gpsDistance, 20);
+      assert.equal(historyEntries[0].details.targetType, "BRANCH");
+      assert.equal(getATMLookupCount(), 0);
+    },
+  );
+});
+
+test("Branch completion falls back to current GPS only for an unconfigured snapshot", async () => {
+  await withLifecycleMocks(
+    {
+      status: "IN_PROGRESS",
+      branchTarget: {
+        snapshot: makeBranchSnapshot(false),
+        currentBranch: {
+          _id: branchId,
+          locationConfigured: true,
+          location: { type: "Point", coordinates: [0, 0] },
+        },
+      },
+    },
+    async ({ job, historyEntries, getATMLookupCount, getBranchLookupCount }) => {
+      const originalSnapshot = structuredClone(job.branchSnapshot);
+      const result = await invoke(
+        completeJob,
+        employeeRequest("IN_PROGRESS"),
+      );
+
+      assert.equal(result.error, undefined);
+      assert.equal(job.status, "COMPLETED");
+      assert.equal(getATMLookupCount(), 0);
+      assert.equal(getBranchLookupCount(), 1);
+      assert.equal(job.gpsDistance, 0);
+      assert.equal(
+        historyEntries[0].details.locationSource,
+        "BRANCH_CURRENT_FALLBACK",
+      );
+      assert.deepEqual(job.branchSnapshot, originalSnapshot);
+    },
+  );
+});
+
+test("Branch completion rejects a missing live fallback location without writes", async () => {
+  await withLifecycleMocks(
+    {
+      status: "IN_PROGRESS",
+      branchTarget: {
+        snapshot: makeBranchSnapshot(false),
+        currentBranch: {
+          _id: branchId,
+          locationConfigured: false,
+        },
+      },
+    },
+    async ({ job, historyEntries, getATMLookupCount }) => {
+      const result = await invoke(
+        completeJob,
+        employeeRequest("IN_PROGRESS"),
+      );
+
+      assert.equal(result.error?.statusCode, 400);
+      assert.match(result.error.message, /Branch Master/);
+      assert.equal(job.status, "IN_PROGRESS");
+      assert.equal(job.saveCalls, 0);
+      assert.deepEqual(historyEntries, []);
+      assert.equal(getATMLookupCount(), 0);
+    },
+  );
+});
+
+test("Branch completion rejects GPS outside the inclusive 20 metre boundary", async () => {
+  await withLifecycleMocks(
+    {
+      status: "IN_PROGRESS",
+      branchTarget: {
+        snapshot: makeBranchSnapshot(true, [0, 0.00019]),
+      },
+    },
+    async ({ job, historyEntries, getATMLookupCount }) => {
+      const result = await invoke(
+        completeJob,
+        employeeRequest("IN_PROGRESS"),
+      );
+
+      assert.equal(result.error?.statusCode, 403);
+      assert.match(result.error.message, /away from the Branch/);
+      assert.equal(job.status, "IN_PROGRESS");
+      assert.equal(job.saveCalls, 0);
+      assert.deepEqual(historyEntries, []);
+      assert.equal(getATMLookupCount(), 0);
+    },
+  );
+});
+
+test("malformed configured Branch snapshot cannot fall back to the live Branch", async () => {
+  await withLifecycleMocks(
+    {
+      status: "IN_PROGRESS",
+      branchTarget: {
+        snapshot: makeBranchSnapshot(true, [181, 0]),
+        currentBranch: {
+          _id: branchId,
+          locationConfigured: true,
+          location: { type: "Point", coordinates: [0, 0] },
+        },
+      },
+    },
+    async ({ job, historyEntries, getATMLookupCount, getBranchLookupCount }) => {
+      const result = await invoke(
+        completeJob,
+        employeeRequest("IN_PROGRESS"),
+      );
+
+      assert.equal(result.error?.statusCode, 409);
+      assert.match(result.error.message, /snapshot is invalid/i);
+      assert.equal(job.status, "IN_PROGRESS");
+      assert.equal(job.saveCalls, 0);
+      assert.deepEqual(historyEntries, []);
+      assert.equal(getATMLookupCount(), 0);
+      assert.equal(getBranchLookupCount(), 0);
     },
   );
 });

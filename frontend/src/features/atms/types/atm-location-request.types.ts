@@ -1,5 +1,6 @@
 export type ATMLocationRequestStatus = "PENDING" | "APPROVED" | "REJECTED";
 export type ATMLocationRequestSource = "GPS" | "MANUAL";
+export type LocationRequestTargetType = "ATM" | "BRANCH";
 
 export interface ATMLocationRequestATM {
   _id?: string;
@@ -28,20 +29,25 @@ export interface OfficialLocationSnapshot {
   coordinates: number[] | null;
   locationCapturedAt: string | null;
   locationCapturedBy: string | null;
+  locationWorkflowRevision?: number | null;
 }
 
 export interface ATMLocationRequest {
   _id: string;
-  atmId: string | ATMLocationRequestATM | null;
+  targetType?: LocationRequestTargetType;
+  atmId?: string | ATMLocationRequestATM | null;
+  branchId?: string | ATMLocationRequestBranch | null;
   requestType: "INITIAL_CONFIGURATION" | "LOCATION_CHANGE";
   requestedBy: string | ATMLocationRequestPerson;
   requesterRole: "employee" | "admin" | "superAdmin";
   requesterEmployeeId: string | ATMLocationRequestPerson | null;
   locationTaskId?: string | null;
+  jobId?: string | { _id: string; jobId?: string; title?: string; status?: string } | null;
   amcId: string | null;
   proposedLatitude: number;
   proposedLongitude: number;
   accuracy: number | null;
+  capturedAt?: string | null;
   inputSource: ATMLocationRequestSource;
   submittedAt: string;
   officialLocationSnapshot: OfficialLocationSnapshot;
@@ -51,6 +57,20 @@ export interface ATMLocationRequest {
   rejectionReason: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface ATMLocationRequestBranch {
+  _id?: string;
+  branchCode?: string;
+  branchName?: string;
+  address?: string;
+  city?: string;
+  locationConfigured?: boolean;
+  location?: { coordinates?: number[] } | null;
+  locationAccuracy?: number | null;
+  bankId?: { bankName?: string; bankCode?: string } | string | null;
+  regionId?: { name?: string } | string | null;
+  districtId?: { districtName?: string } | string | null;
 }
 
 export interface ATMLocationRequestListResponse {
@@ -64,11 +84,15 @@ export interface ATMLocationRequestListResponse {
 }
 
 export interface SubmitATMLocationRequestPayload {
-  atmId: string;
+  targetType?: LocationRequestTargetType;
+  atmId?: string;
+  branchId?: string;
+  jobId?: string;
   locationTaskId?: string;
   latitude: number;
   longitude: number;
   accuracy?: number;
+  capturedAt?: string;
   inputSource: ATMLocationRequestSource;
   amcId?: string;
 }

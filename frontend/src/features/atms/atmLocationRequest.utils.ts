@@ -41,28 +41,50 @@ export const parseLocationCoordinates = (
 
 export const createATMLocationRequestPayload = ({
   atmId,
+  targetType,
+  branchId,
+  jobId,
   amcId,
   latitude,
   longitude,
   inputSource,
   accuracy,
 }: {
-  atmId: string;
+  atmId?: string;
+  targetType?: "ATM" | "BRANCH";
+  branchId?: string;
+  jobId?: string;
   amcId?: string;
   latitude: number;
   longitude: number;
   inputSource: "GPS" | "MANUAL";
   accuracy?: number | null;
-}): SubmitATMLocationRequestPayload => ({
-  atmId,
-  ...(amcId ? { amcId } : {}),
-  latitude,
-  longitude,
-  ...(inputSource === "GPS" && accuracy !== null && accuracy !== undefined
-    ? { accuracy }
-    : {}),
-  inputSource,
-});
+}): SubmitATMLocationRequestPayload => {
+  if (targetType === "BRANCH" && branchId) {
+    return {
+      targetType,
+      branchId,
+      ...(jobId ? { jobId } : {}),
+      latitude,
+      longitude,
+      ...(inputSource === "GPS" && accuracy !== null && accuracy !== undefined
+        ? { accuracy }
+        : {}),
+      inputSource,
+    };
+  }
+  if (!atmId) throw new Error("A location request target is required.");
+  return {
+    atmId,
+    ...(amcId ? { amcId } : {}),
+    latitude,
+    longitude,
+    ...(inputSource === "GPS" && accuracy !== null && accuracy !== undefined
+      ? { accuracy }
+      : {}),
+    inputSource,
+  };
+};
 
 export const getGeolocationErrorMessage = (code: number) => {
   if (code === 1) {

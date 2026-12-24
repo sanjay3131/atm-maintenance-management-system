@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -14,14 +14,9 @@ afterEach(cleanup);
 
 const steps: EmployeeWorkflowWizardStep[] = [
   { id: "gps", label: "GPS Verification", status: "not-started" },
-  { id: "before", label: "Before Photos", status: "not-started" },
+  { id: "before", label: "Before Maintenance Photos", status: "not-started" },
   { id: "work", label: "Maintenance Work", status: "not-started" },
-  {
-    id: "materials-workers",
-    label: "Materials & Additional Workers",
-    status: "not-started",
-  },
-  { id: "after", label: "After Photos", status: "not-started" },
+  { id: "after", label: "After Maintenance Photos", status: "not-started" },
   { id: "review", label: "Review & Complete", status: "needs-attention" },
 ];
 
@@ -29,14 +24,17 @@ function renderWizard({
   jobId = "job-1",
   language = "en",
   beforeSaved = false,
+  gpsVerified = true,
   navigationLocked = false,
 }: {
   jobId?: string;
   language?: EmployeeLanguage;
   beforeSaved?: boolean;
+  gpsVerified?: boolean;
   navigationLocked?: boolean;
 } = {}) {
   const onHold = vi.fn();
+  const onComplete = vi.fn();
   const view = render(
     <EmployeeLanguageContext.Provider
       value={{
@@ -50,22 +48,29 @@ function renderWizard({
         jobId={jobId}
         steps={steps}
         canContinue={(stepId) =>
-          stepId !== "before" || beforeSaved
+          (stepId !== "gps" || gpsVerified) &&
+          (stepId !== "before" || beforeSaved)
         }
+        continueBlockedMessages={{
+          gps: "Verify your location before proceeding.",
+          before: "Save all three Before photos to continue to Perform Work.",
+        }}
         continueBlockedMessage="Save all three Before photos to continue to Perform Work."
         navigationLocked={navigationLocked}
         navigationLockedMessage="Wait for the photo upload to finish before changing steps or putting the job on hold."
         onHold={onHold}
         holdDisabled={false}
         holdPending={false}
+        onComplete={onComplete}
+        completeDisabled={false}
       >
         <div>
           <label htmlFor="gps-note">GPS evidence</label>
           <input id="gps-note" defaultValue="captured" />
         </div>
         <p>Persisted Before photo slots</p>
-        <p>Existing work details</p>
         <div>
+          <p>Existing work details</p>
           <label htmlFor="materials-draft">Material draft</label>
           <input id="materials-draft" defaultValue="" />
           <label htmlFor="workers-draft">Additional worker draft</label>
@@ -76,20 +81,51 @@ function renderWizard({
       </EmployeeJobWorkflowWizard>
     </EmployeeLanguageContext.Provider>,
   );
-  return { ...view, onHold };
+  return { ...view, onHold, onComplete };
 }
 
 describe("EmployeeJobWorkflowWizard", () => {
+  it("blocks Step 1 continuation until GPS verification succeeds", () => {
+    renderWizard({ gpsVerified: false });
+
+    expect(
+      (screen.getByRole("button", { name: "Next" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(
+      screen.getByText("Verify your location before proceeding."),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", {
+        name: "Before Maintenance Photos: Not started",
+      }).hasAttribute("disabled"),
+    ).toBe(true);
+  });
+
   it("shows only the active step, the step count, and position-based progress", () => {
-    renderWizard();
+    const { container } = renderWizard();
 
     expect(
       screen.getByRole("heading", { name: "GPS Verification" }),
     ).toBeTruthy();
-    expect(screen.getAllByText("Step 1 of 6").length).toBe(2);
+    expect(screen.getByText("Step 1 of 5")).toBeTruthy();
     expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe(
       "1",
     );
+    expect(screen.getByRole("progressbar").getAttribute("aria-valuemax")).toBe(
+      "5",
+    );
+    expect(
+      within(screen.getByRole("list", { name: "Workflow steps" }))
+        .getAllByRole("button")
+        .map((button) => button.getAttribute("aria-label")?.split(":")[0]),
+    ).toEqual([
+      "GPS Verification",
+      "Before Maintenance Photos",
+      "Maintenance Work",
+      "After Maintenance Photos",
+      "Review & Complete",
+    ]);
     expect(screen.getByText("GPS evidence")).toBeTruthy();
     expect(
       screen.getByText("Persisted Before photo slots").closest("[hidden]"),
@@ -98,6 +134,21 @@ describe("EmployeeJobWorkflowWizard", () => {
       (screen.getByRole("button", { name: "Next" }) as HTMLButtonElement)
         .disabled,
     ).toBe(false);
+    const actionButtons = screen.getByRole("button", { name: "Pause" })
+      .parentElement;
+    expect(
+      Array.from(actionButtons?.querySelectorAll("button") ?? []).map((button) =>
+        button.textContent?.replace(/\s+/g, " ").trim(),
+      ),
+    ).toEqual(["Previous", "Pause", "Next"]);
+    expect(actionButtons?.className).toContain(
+      "grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]",
+    );
+    expect(
+      (screen.getByRole("button", { name: "Previous" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(container.querySelector(".fixed.inset-x-0.bottom-0")).toBeTruthy();
   });
 
   it("blocks continuation until the existing Before-photo persistence gate is met", async () => {
@@ -106,10 +157,12 @@ describe("EmployeeJobWorkflowWizard", () => {
     await user.click(screen.getByRole("button", { name: "Next" }));
 
     expect(
-      screen.getByRole("heading", { name: "Before Photos" }),
+      screen.getByRole("heading", { name: "Before Maintenance Photos" }),
     ).toBeTruthy();
     expect(
-      (screen.getByRole("button", { name: "Next" }) as HTMLButtonElement)
+      (screen.getByRole("button", {
+        name: "Continue Work",
+      }) as HTMLButtonElement)
         .disabled,
     ).toBe(true);
     expect(
@@ -118,7 +171,7 @@ describe("EmployeeJobWorkflowWizard", () => {
       ),
     ).toBeTruthy();
     expect(
-    screen.getByText("Existing work details").closest("[hidden]"),
+      screen.getByText("Existing work details").closest("[hidden]"),
     ).toBeTruthy();
 
     rerender(
@@ -145,8 +198,8 @@ describe("EmployeeJobWorkflowWizard", () => {
             <input id="gps-note" defaultValue="captured" />
           </div>
           <p>Persisted Before photo slots</p>
-          <p>Existing work details</p>
           <div>
+            <p>Existing work details</p>
             <label htmlFor="materials-draft">Material draft</label>
             <input id="materials-draft" defaultValue="" />
             <label htmlFor="workers-draft">Additional worker draft</label>
@@ -157,7 +210,7 @@ describe("EmployeeJobWorkflowWizard", () => {
         </EmployeeJobWorkflowWizard>
       </EmployeeLanguageContext.Provider>,
     );
-    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(screen.getByRole("button", { name: "Continue Work" }));
     expect(
       screen.getByRole("heading", { name: "Maintenance Work" }),
     ).toBeTruthy();
@@ -172,7 +225,7 @@ describe("EmployeeJobWorkflowWizard", () => {
     await user.type(note, "GPS confirmed");
     await user.click(screen.getByRole("button", { name: "Next" }));
     expect(
-      screen.getByRole("heading", { name: "Before Photos" }),
+      screen.getByRole("heading", { name: "Before Maintenance Photos" }),
     ).toBe(document.activeElement);
 
     await user.click(screen.getByRole("button", { name: "Previous" }));
@@ -187,21 +240,20 @@ describe("EmployeeJobWorkflowWizard", () => {
     const user = userEvent.setup();
     renderWizard({ beforeSaved: true });
 
-    for (let step = 0; step < 3; step += 1) {
-      await user.click(screen.getByRole("button", { name: "Next" }));
-    }
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(screen.getByRole("button", { name: "Continue Work" }));
     expect(
       screen.getByRole("heading", {
-        name: "Materials & Additional Workers",
+        name: "Maintenance Work",
       }),
     ).toBeTruthy();
     await user.type(screen.getByRole("textbox", { name: "Material draft" }), "Filter");
     await user.type(screen.getByRole("textbox", { name: "Additional worker draft" }), "Helper");
-    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(screen.getByRole("button", { name: "Take After Photos" }));
     expect(
-      screen.getByRole("heading", { name: "After Photos" }),
+      screen.getByRole("heading", { name: "After Maintenance Photos" }),
     ).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(screen.getByRole("button", { name: "Review & Complete" }));
     expect(
       screen.getByRole("heading", { name: "Review & Complete" }),
     ).toBeTruthy();
@@ -210,7 +262,7 @@ describe("EmployeeJobWorkflowWizard", () => {
     await user.click(screen.getByRole("button", { name: "Previous" }));
     expect(
       screen.getByRole("heading", {
-        name: "Materials & Additional Workers",
+        name: "Maintenance Work",
       }),
     ).toBeTruthy();
     expect(
@@ -237,11 +289,11 @@ describe("EmployeeJobWorkflowWizard", () => {
 
     await user.click(screen.getByRole("button", { name: "Next" }));
     const beforeStep = screen.getAllByRole("button", {
-      name: "Before Photos: In progress",
+      name: "Before Maintenance Photos: In progress",
     });
     await user.click(beforeStep[0]);
     expect(
-      screen.getByRole("heading", { name: "Before Photos" }),
+      screen.getByRole("heading", { name: "Before Maintenance Photos" }),
     ).toBeTruthy();
   });
 
@@ -288,8 +340,8 @@ describe("EmployeeJobWorkflowWizard", () => {
             <input id="gps-note" defaultValue="captured" />
           </div>
           <p>Persisted Before photo slots</p>
-          <p>Existing work details</p>
           <div>
+            <p>Existing work details</p>
             <label htmlFor="materials-draft">Material draft</label>
             <input id="materials-draft" defaultValue="" />
             <label htmlFor="workers-draft">Additional worker draft</label>
@@ -309,20 +361,40 @@ describe("EmployeeJobWorkflowWizard", () => {
     ).toBe(false);
     await user.click(screen.getByRole("button", { name: "Next" }));
     expect(
-      screen.getByRole("heading", { name: "Before Photos" }),
+      screen.getByRole("heading", { name: "Before Maintenance Photos" }),
     ).toBeTruthy();
   });
 
   it("renders translated step guidance in Tamil", () => {
     renderWizard({ language: "ta" });
 
-    expect(screen.getAllByText("மொத்தம் 6 படிகளில் 1-ஆம் படி").length).toBe(2);
+    expect(screen.getByText("மொத்தம் 5 படிகளில் 1-ஆம் படி")).toBeTruthy();
     expect(
       screen.getByRole("button", { name: "அடுத்தது" }),
     ).toBeTruthy();
     expect(
       screen.getByRole("progressbar").getAttribute("aria-valuetext"),
-    ).toBe("மொத்தம் 6 படிகளில் 1-ஆம் படி");
+    ).toBe("மொத்தம் 5 படிகளில் 1-ஆம் படி");
+  });
+
+  it("keeps aligned secondary Pause and primary completion actions on Review", async () => {
+    const user = userEvent.setup();
+    const { onComplete } = renderWizard({ beforeSaved: true });
+
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(screen.getByRole("button", { name: "Continue Work" }));
+    await user.click(screen.getByRole("button", { name: "Take After Photos" }));
+    await user.click(screen.getByRole("button", { name: "Review & Complete" }));
+
+    const actionButtons = screen.getByRole("button", { name: "Pause" })
+      .parentElement;
+    expect(
+      Array.from(actionButtons?.querySelectorAll("button") ?? []).map((button) =>
+        button.textContent?.replace(/\s+/g, " ").trim(),
+      ),
+    ).toEqual(["Previous", "Pause", "Complete Job"]);
+    await user.click(screen.getByRole("button", { name: "Complete Job" }));
+    expect(onComplete).toHaveBeenCalledTimes(1);
   });
 
   it("renders all content without wizard controls when used outside the employee wizard", () => {
@@ -343,8 +415,10 @@ describe("EmployeeJobWorkflowWizard", () => {
         >
           <p>GPS panel</p>
           <p>Before panel</p>
-          <p>Work panel</p>
-          <p>Materials panel</p>
+          <div>
+            <p>Work panel</p>
+            <p>Materials panel</p>
+          </div>
           <p>After panel</p>
           <p>Review panel</p>
         </EmployeeJobWorkflowWizard>

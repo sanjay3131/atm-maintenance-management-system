@@ -19,6 +19,7 @@
     "employees:ensure-user-id-index": "node scripts/ensureEmployeeUserIdUniqueIndex.js",
     "attendance:ensure-supervisor-indexes": "node scripts/ensureSupervisorAttendanceIndexes.js",
     "atm-location-requests:ensure-index": "node scripts/migrateATMLocationRequestIndex.js",
+    "atm-location-workflow:migrate-indexes": "node scripts/migrateATMBranchLocationWorkflowIndexes.js",
     "atms:init-id-sequence": "node scripts/initializeATMIdSequence.js",
     "customers:init-code-sequence": "node scripts/initializeCustomerCodeSequence.js",
     "geography:setup-indexes": "node scripts/setupGeographyIndexes.js",

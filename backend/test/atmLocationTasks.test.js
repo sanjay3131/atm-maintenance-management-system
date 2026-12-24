@@ -586,7 +586,10 @@ test("an ATM cannot have a second active task, while cancelled and completed tas
     ([fields, options]) =>
       fields.atmId === 1 && options.unique === true,
   );
-  assert.deepEqual(index[1].partialFilterExpression, { active: true });
+  assert.deepEqual(index[1].partialFilterExpression, {
+    active: true,
+    atmId: { $type: "objectId" },
+  });
 });
 
 test("bulk assignment completes each transaction read before starting the next and creates the task", async () => {

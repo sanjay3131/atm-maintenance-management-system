@@ -26,6 +26,7 @@ import {
   setIntentState,
   uploadOrReconcileAsset,
   validateUploadedFile,
+  resolveJobPhotoTarget,
 } from "./jobPhotoUpload.service.js";
 import {
   generateJobPhotoPdf,
@@ -147,6 +148,8 @@ export const createUploadPhotosHandler = (
   if (!clientPhotoId) {
     throw new ApiError(400, "clientPhotoId is required");
   }
+
+  resolveJobPhotoTarget(job);
 
   const file = req.files[0];
   const metadata = validateUploadedFile(file);

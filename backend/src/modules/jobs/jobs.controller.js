@@ -37,6 +37,10 @@ import {
   getGpsCaptureTimestampError,
   myJobPerformanceQuerySchema,
 } from "./jobs.validation.js";
+import {
+  getJobGpsTargetType,
+  resolveJobGpsTarget,
+} from "./jobGpsTarget.service.js";
 import { getJobPerformanceForUser } from "./jobPerformance.service.js";
 import { captureATMGeographySnapshot } from "../../utils/geographySnapshot.js";
 import {
@@ -118,6 +122,23 @@ const notifyAssignedJobEmployee = (job, action) =>
 
 const inSession = (query, session) =>
   session ? query.session(session) : query;
+
+const getGpsTargetHistoryDetails = (target) => {
+  const coordinates = {
+    latitude: target.latitude,
+    longitude: target.longitude,
+  };
+  return {
+    targetType: target.targetType,
+    targetId: target.targetId,
+    targetLabel: target.targetLabel,
+    locationSource: target.locationSource,
+    targetLocation: coordinates,
+    ...(target.targetType === "BRANCH"
+      ? { branchLocation: coordinates }
+      : { atmLocation: coordinates }),
+  };
+};
 
 const withMongoTransaction = async (operation) => {
   const session = await mongoose.startSession();
@@ -260,31 +281,24 @@ const validateEmployeeJobCompletion = async ({
   const employee = await assertEmployeeWorkEligible(userId);
   await assertCleaningEvidence(job, session);
 
-  const atm = await inSession(ATM.findById(job.atmId), session);
-  if (!atm) throw new ApiError(404, "ATM not found");
-  if (!atm.locationConfigured || !atm.location?.coordinates) {
-    throw new ApiError(
-      400,
-      "ATM location is not configured. Please configure the ATM location before completing this job.",
-    );
-  }
+  const target = await resolveJobGpsTarget(job, { session });
 
   const { latitude, longitude, accuracy } = gps;
   const { isValid, distance } = validateGpsProximity(
     latitude,
     longitude,
-    atm.location.coordinates[1],
-    atm.location.coordinates[0],
+    target.latitude,
+    target.longitude,
     20,
   );
   if (!isValid) {
     throw new ApiError(
       403,
-      `You are ${distance} meters away from the ATM. Must be within 20 meters.`,
+      `You are ${distance} meters away from the ${target.targetType === "BRANCH" ? "Branch" : "ATM"}. Must be within 20 meters.`,
     );
   }
 
-  return { employee, atm, distance, accuracy };
+  return { employee, target, distance, accuracy };
 };
 
 const rejectSubmissionForRework = async ({ job, req, remarks }) => {
@@ -912,7 +926,7 @@ export const completeJob = asyncHandler(async (req, res) => {
         throw new ApiError(404, "Job not found");
       }
 
-      const { employee, atm, distance: gpsDistance, accuracy } =
+      const { employee, target, distance: gpsDistance, accuracy } =
         await validateEmployeeJobCompletion({
           job: currentJob,
           userId: req.user._id,
@@ -952,10 +966,7 @@ export const completeJob = asyncHandler(async (req, res) => {
             latitude: gps.latitude,
             longitude: gps.longitude,
           },
-          atmLocation: {
-            latitude: atm.location.coordinates[1],
-            longitude: atm.location.coordinates[0],
-          },
+          ...getGpsTargetHistoryDetails(target),
         },
         req,
         session,
@@ -986,7 +997,7 @@ export const completeJob = asyncHandler(async (req, res) => {
     completedAt = completion.completedAt;
     distance = completion.distance;
   } else {
-    const { atm, distance: gpsDistance, accuracy } =
+    const { target, distance: gpsDistance, accuracy } =
       await validateEmployeeJobCompletion({
         job,
         userId: req.user._id,
@@ -1020,10 +1031,7 @@ export const completeJob = asyncHandler(async (req, res) => {
         gpsAccuracy: accuracy,
         completedAt,
         employeeLocation: { latitude: gps.latitude, longitude: gps.longitude },
-        atmLocation: {
-          latitude: atm.location.coordinates[1],
-          longitude: atm.location.coordinates[0],
-        },
+        ...getGpsTargetHistoryDetails(target),
       },
       req,
     });
@@ -1033,6 +1041,10 @@ export const completeJob = asyncHandler(async (req, res) => {
 
   const populatedJob = await Job.findById(completedJob._id)
     .populate("atmId", "atmId clientAtmId locationName bank address")
+    .populate(
+      "branchId",
+      "branchCode branchName address city location locationConfigured",
+    )
     .populate("assignedEmployeeId", "firstName lastName")
     .populate("complaintId", "complaintNumber title");
 
@@ -1050,7 +1062,9 @@ export const completeJob = asyncHandler(async (req, res) => {
       new ApiResponse(
         200,
         populatedJob,
-        `Job completed. GPS validated: ${distance}m from ATM.`,
+        `Job completed. GPS validated: ${distance}m from ${
+          getJobGpsTargetType(completedJob) === "BRANCH" ? "Branch" : "ATM"
+        }.`,
       ),
     );
 });

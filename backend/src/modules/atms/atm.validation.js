@@ -130,14 +130,38 @@ export const setATMAMCResponsibleEmployeeSchema = z.object({
 });
 
 export const submitATMLocationRequestSchema = z.object({
-  atmId: objectIdSchema,
+  targetType: z.enum(["ATM", "BRANCH"]).optional(),
+  atmId: objectIdSchema.optional(),
+  branchId: objectIdSchema.optional(),
+  jobId: objectIdSchema.optional(),
   locationTaskId: objectIdSchema.optional(),
   latitude: z.number().finite().min(-90).max(90),
   longitude: z.number().finite().min(-180).max(180),
   accuracy: z.number().finite().min(0).max(50).optional(),
+  capturedAt: z.string().datetime().optional(),
   inputSource: z.enum(["GPS", "MANUAL"]),
   amcId: objectIdSchema.optional(),
 }).superRefine((request, context) => {
+  const targetType = request.targetType ?? (request.branchId ? "BRANCH" : "ATM");
+  const hasATM = Boolean(request.atmId);
+  const hasBranch = Boolean(request.branchId);
+  if (hasATM === hasBranch) {
+    context.addIssue({
+      code: "custom",
+      path: ["atmId"],
+      message: "Exactly one ATM or Branch reference is required",
+    });
+  }
+  if (
+    (targetType === "ATM" && (!hasATM || hasBranch || request.jobId)) ||
+    (targetType === "BRANCH" && (!hasBranch || hasATM || request.amcId))
+  ) {
+    context.addIssue({
+      code: "custom",
+      path: ["targetType"],
+      message: "Target type and location request references do not match",
+    });
+  }
   if (request.inputSource === "GPS" && request.accuracy === undefined) {
     context.addIssue({
       code: "custom",
@@ -152,6 +176,20 @@ export const submitATMLocationRequestSchema = z.object({
       message: "Location-task submissions cannot be linked to an AMC",
     });
   }
+  if (request.jobId && (request.locationTaskId || request.amcId || targetType !== "BRANCH")) {
+    context.addIssue({
+      code: "custom",
+      path: ["jobId"],
+      message: "Job requests must be Branch-only and cannot link a task or AMC",
+    });
+  }
+  if (request.jobId && (!request.capturedAt || request.inputSource !== "GPS")) {
+    context.addIssue({
+      code: "custom",
+      path: ["capturedAt"],
+      message: "Branch Job requests require a fresh GPS capture timestamp",
+    });
+  }
 });
 
 export const atmLocationRequestParamsSchema = z.object({
@@ -160,7 +198,11 @@ export const atmLocationRequestParamsSchema = z.object({
 
 export const atmLocationRequestListQuerySchema = z.object({
   status: z.enum(["PENDING", "APPROVED", "REJECTED"]).optional(),
+  targetType: z.enum(["ATM", "BRANCH"]).optional(),
   atmId: objectIdSchema.optional(),
+  branchId: objectIdSchema.optional(),
+  jobId: objectIdSchema.optional(),
+  bankId: objectIdSchema.optional(),
   search: z.string().trim().max(200).optional(),
   districtId: objectIdSchema.optional(),
   regionId: objectIdSchema.optional(),
@@ -181,11 +223,28 @@ export const createATMLocationTasksSchema = z.object({
   tasks: z
     .array(
       z.object({
-        atmId: objectIdSchema,
+        targetType: z.enum(["ATM", "BRANCH"]).optional(),
+        atmId: objectIdSchema.optional(),
+        branchId: objectIdSchema.optional(),
         employeeId: objectIdSchema,
         taskType: z.enum(["INITIAL_COLLECTION", "LOCATION_CORRECTION"]),
         correctionReason: z.string().trim().min(1).max(1000).optional(),
         assignmentReason: z.string().trim().max(1000).optional(),
+      }).superRefine((task, context) => {
+        const targetType = task.targetType ?? (task.branchId ? "BRANCH" : "ATM");
+        const hasATM = Boolean(task.atmId);
+        const hasBranch = Boolean(task.branchId);
+        if (
+          hasATM === hasBranch ||
+          (targetType === "ATM" && (!hasATM || hasBranch)) ||
+          (targetType === "BRANCH" && (!hasBranch || hasATM))
+        ) {
+          context.addIssue({
+            code: "custom",
+            path: ["targetType"],
+            message: "Exactly one matching ATM or Branch reference is required",
+          });
+        }
       }),
     )
     .min(1)
@@ -205,7 +264,9 @@ export const listATMLocationTasksQuerySchema = z.object({
     ])
     .optional(),
   taskType: z.enum(["INITIAL_COLLECTION", "LOCATION_CORRECTION"]).optional(),
+  targetType: z.enum(["ATM", "BRANCH"]).optional(),
   atmId: objectIdSchema.optional(),
+  branchId: objectIdSchema.optional(),
   assignedEmployeeId: objectIdSchema.optional(),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),

@@ -246,7 +246,7 @@ export default function EmployeeJobsPage() {
   if (hasInvalidStatus) {
     return (
       <main
-        className={`min-w-0 text-foreground ${employeeLanguageClasses(language, "px-3 py-3 sm:px-5 sm:py-5 lg:px-8 lg:py-7", "px-2 py-3 sm:px-4 sm:py-5 lg:px-6 lg:py-6")}`}
+        className={`employee-job-workflow min-w-0 text-foreground ${employeeLanguageClasses(language, "px-3 py-3 sm:px-5 sm:py-5 lg:px-8 lg:py-7", "px-2 py-3 sm:px-4 sm:py-5 lg:px-6 lg:py-6")}`}
       >
         <div className="mx-auto max-w-6xl min-w-0 space-y-5">
           {pageHeader}
@@ -292,7 +292,7 @@ export default function EmployeeJobsPage() {
   if (isLoading) {
     return (
       <main
-        className={`min-w-0 text-foreground ${employeeLanguageClasses(language, "px-3 py-3 sm:px-5 sm:py-5 lg:px-8 lg:py-7", "px-2 py-3 sm:px-4 sm:py-5 lg:px-6 lg:py-6")}`}
+        className={`employee-job-workflow min-w-0 text-foreground ${employeeLanguageClasses(language, "px-3 py-3 sm:px-5 sm:py-5 lg:px-8 lg:py-7", "px-2 py-3 sm:px-4 sm:py-5 lg:px-6 lg:py-6")}`}
       >
         <div className="mx-auto max-w-6xl min-w-0 space-y-5">
           {pageHeader}
@@ -313,7 +313,7 @@ export default function EmployeeJobsPage() {
   if (isError) {
     return (
       <main
-        className={`min-w-0 text-foreground ${employeeLanguageClasses(language, "px-3 py-3 sm:px-5 sm:py-5 lg:px-8 lg:py-7", "px-2 py-3 sm:px-4 sm:py-5 lg:px-6 lg:py-6")}`}
+        className={`employee-job-workflow min-w-0 text-foreground ${employeeLanguageClasses(language, "px-3 py-3 sm:px-5 sm:py-5 lg:px-8 lg:py-7", "px-2 py-3 sm:px-4 sm:py-5 lg:px-6 lg:py-6")}`}
       >
         <div className="mx-auto max-w-6xl min-w-0 space-y-5">
           {pageHeader}
@@ -343,7 +343,7 @@ export default function EmployeeJobsPage() {
   }
 
   return (
-    <main className={`min-w-0 text-foreground ${employeeLanguageClasses(language, "px-3 py-3 sm:px-5 sm:py-5 lg:px-8 lg:py-7", "px-2 py-3 sm:px-4 sm:py-5 lg:px-6 lg:py-6")}`}>
+    <main className={`employee-job-workflow min-w-0 text-foreground ${employeeLanguageClasses(language, "px-3 py-3 sm:px-5 sm:py-5 lg:px-8 lg:py-7", "px-2 py-3 sm:px-4 sm:py-5 lg:px-6 lg:py-6")}`}>
       <div className={`mx-auto max-w-6xl min-w-0 ${employeeLanguageClasses(language, "space-y-6", "space-y-5")}`}>
         {pageHeader}
 
@@ -355,7 +355,7 @@ export default function EmployeeJobsPage() {
             (jobStatus) => (
               <div
                 key={jobStatus}
-                className={`min-w-0 rounded-xl p-3 sm:p-4 ${
+                className={`min-w-0 rounded-2xl p-3.5 sm:p-4 ${
                   jobStatus === "ASSIGNED"
                     ? "bg-amber-50 text-amber-950 dark:bg-amber-950/30 dark:text-amber-100"
                     : jobStatus === "IN_PROGRESS"
@@ -526,7 +526,7 @@ export default function EmployeeJobsPage() {
               return (
                 <Card
                   key={job._id}
-                  className="flex h-full min-w-0 flex-col overflow-hidden rounded-2xl border-border bg-card shadow-sm shadow-slate-900/5 transition-[border-color,transform] hover:-translate-y-0.5 hover:border-primary/40 focus-within:border-primary/50 motion-reduce:transform-none motion-reduce:transition-none"
+                  className="flex h-full min-w-0 flex-col overflow-hidden rounded-[22px] border-border bg-card shadow-[0_5px_24px_rgba(15,23,42,.05)] transition-[border-color,transform] hover:-translate-y-0.5 hover:border-primary/40 focus-within:border-primary/50 motion-reduce:transform-none motion-reduce:transition-none"
                 >
                   <CardHeader className="space-y-2 p-4 pb-3 sm:p-5 sm:pb-4">
                     <div className="flex min-w-0 items-start justify-between gap-2">

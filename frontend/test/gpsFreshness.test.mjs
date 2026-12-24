@@ -60,9 +60,10 @@ test("a fresh recapture restores a previously stale GPS state", () => {
   assert.equal(isGpsCaptureFresh(freshCapture, nowMs), true);
 });
 
-test("stale GPS cannot pass the completion guard and freshness updates on expiry", () => {
+test("completion verifies the fresh capture and freshness updates on expiry", () => {
   assert.match(panel, /gpsFreshness === "fresh"[\s\S]*?isGpsCaptureFresh\(gps\.capturedAtMs\)/);
-  assert.match(panel, /!isGpsCaptureFresh\(gps\.capturedAtMs\)[\s\S]*?return;/);
+  assert.match(panel, /getGpsCaptureFreshness\(freshGps\.capturedAtMs\)/);
+  assert.match(panel, /freshness !== "fresh"/);
   assert.match(panel, /setTimeout\([\s\S]*?setGpsFreshnessTick/);
   assert.match(panel, /capturedAtMs: position\.timestamp/);
 });

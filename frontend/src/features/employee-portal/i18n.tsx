@@ -158,6 +158,8 @@ export const employeeEnglish = {
   "Completed date": "Completed date",
   "Assigned ATM location collection and correction tasks will appear here.":
     "Assigned ATM location collection and correction tasks will appear here.",
+  "Assigned ATM and Branch location collection and correction tasks will appear here.":
+    "Assigned ATM and Branch location collection and correction tasks will appear here.",
   "Initial location collection": "Initial location collection",
   "Location correction": "Location correction",
   "Assigned date": "Assigned date",
@@ -185,6 +187,37 @@ export const employeeEnglish = {
   "Location proposal": "Location proposal",
   "Submit a proposal only after visiting this ATM.":
     "Submit a proposal only after visiting this ATM.",
+  "Submit a proposal only after visiting this Branch.":
+    "Submit a proposal only after visiting this Branch.",
+  "Branch Location Not Configured": "Branch Location Not Configured",
+  "The official location for this Branch has not been configured. If you are currently at the Branch, submit your current location for Admin approval.":
+    "The official location for this Branch has not been configured. If you are currently at the Branch, submit your current location for Admin approval.",
+  "Submit Current Location": "Submit Current Location",
+  "Waiting for Admin Approval": "Waiting for Admin Approval",
+  "Your location request has been submitted successfully. Please wait for Admin approval.":
+    "Your location request has been submitted successfully. Please wait for Admin approval.",
+  "Refresh Status": "Refresh Status",
+  "Location request rejected": "Location request rejected",
+  "Capture your current GPS location again and resubmit for Admin approval.":
+    "Capture your current GPS location again and resubmit for Admin approval.",
+  "Branch location request submitted for Admin approval.":
+    "Branch location request submitted for Admin approval.",
+  "Branch unavailable": "Branch unavailable",
+  "Capture Current Location": "Capture Current Location",
+  "Capture Current Location Again": "Capture Current Location Again",
+  "I confirm I am currently at this Branch.":
+    "I confirm I am currently at this Branch.",
+  "Capture a fresh, valid GPS location before submitting.":
+    "Capture a fresh, valid GPS location before submitting.",
+  "Could not refresh Branch location request status.":
+    "Could not refresh Branch location request status.",
+  "Allow location access when your browser asks, then capture your current location.":
+    "Allow location access when your browser asks, then capture your current location.",
+  "A Location Task is already active for this Branch.":
+    "A Location Task is already active for this Branch.",
+  "Continue through your assigned Location Task in Location Tasks.":
+    "Continue through your assigned Location Task in Location Tasks.",
+  "Open Location Tasks": "Open Location Tasks",
   "This task is awaiting admin review. Do not submit another proposal.":
     "This task is awaiting admin review. Do not submit another proposal.",
   "Start this task before submitting a location proposal.":
@@ -451,6 +484,9 @@ export const employeeEnglish = {
   "Job status summary": "Job status summary",
   "Job workflow progress": "Job workflow progress",
   "Maintenance Work": "Maintenance Work",
+  "Work instructions": "Work instructions",
+  "Before Maintenance Photos": "Before Maintenance Photos",
+  "After Maintenance Photos": "After Maintenance Photos",
   "Before Photos": "Before Photos",
   "After Photos": "After Photos",
   "Materials & Additional Workers": "Materials & Additional Workers",
@@ -505,6 +541,7 @@ export const employeeEnglish = {
   "Assigned jobs: {count}": "Assigned jobs: {count}",
   Previous: "Previous",
   Next: "Next",
+  Pause: "Pause",
   "Record your workday and review attendance history.":
     "Record your workday and review attendance history.",
   "Back to Dashboard": "Back to Dashboard",
@@ -576,7 +613,21 @@ export const employeeEnglish = {
   "Upload all 3 Before photos to enable putting this job on hold.":
     "Upload all 3 Before photos to enable putting this job on hold.",
   "Complete Job": "Complete Job",
+  "Verifying location...": "Verifying location...",
+  "Completing...": "Completing...",
+  "Verified on completion": "Verified on completion",
+  "A fresh location is verified when you confirm completion.":
+    "A fresh location is verified when you confirm completion.",
+  "Save all three Before and After photos before completing this job.":
+    "Save all three Before and After photos before completing this job.",
+  "Wait for photo processing to finish before completing this job.":
+    "Wait for photo processing to finish before completing this job.",
   "No hold reason was recorded.": "No hold reason was recorded.",
+  "Work is safely paused": "Work is safely paused",
+  "Your saved job information and photos are preserved.":
+    "Your saved job information and photos are preserved.",
+  "Paused at": "Paused at",
+  "Total photos": "Total photos",
   "Remaining work": "Remaining work",
   "Review and complete": "Review and complete",
   "Job Completion Review": "Job Completion Review",
@@ -663,6 +714,8 @@ export const employeeEnglish = {
     "Complete the requested work and record anything used.",
   "Continue fieldwork": "Continue fieldwork",
   "Continue Work": "Continue Work",
+  "Take After Photos": "Take After Photos",
+  "Pass the Work": "Pass the Work",
   "Save all 3 Before photos to enable Continue Work and putting this job on hold.":
     "Save all 3 Before photos to enable Continue Work and putting this job on hold.",
   "Fieldwork progress": "Fieldwork progress",
@@ -674,9 +727,13 @@ export const employeeEnglish = {
     "Review the assigned Branch information below.",
   "Stay within 20 m of the assigned ATM. The server checks your location again when you complete the job.":
     "Stay within 20 m of the assigned ATM. The server checks your location again when you complete the job.",
+  "Stay within 20 m of the assigned Branch. The server checks your location again when you complete the job.":
+    "Stay within 20 m of the assigned Branch. The server checks your location again when you complete the job.",
+  "Verify your location before proceeding.":
+    "Verify your location before proceeding.",
+  "Location verified successfully.": "Location verified successfully.",
   "Assigned ATM": "Assigned ATM",
-  "The current GPS completion check requires an ATM target. Branch-only GPS completion is not supported.":
-    "The current GPS completion check requires an ATM target. Branch-only GPS completion is not supported.",
+  "Distance from Branch": "Distance from Branch",
   "{distance} m": "{distance} m",
   "GPS accuracy": "GPS accuracy",
   "±{accuracy} m": "±{accuracy} m",
@@ -800,7 +857,25 @@ export const employeeEnglish = {
     "Get your current location to complete this job.",
   "Move within 20 m of the ATM and refresh your location to continue.":
     "Move within 20 m of the ATM and refresh your location to continue.",
+  "Move within 20 m of the Branch and refresh your location to continue.":
+    "Move within 20 m of the Branch and refresh your location to continue.",
   "Complete this job?": "Complete this job?",
+  "ATM location is not configured. Contact an administrator before completing this job.":
+    "ATM location is not configured. Contact an administrator before completing this job.",
+  "Branch location is not configured. Configure valid GPS coordinates in Branch Master before continuing.":
+    "Branch location is not configured. Configure valid GPS coordinates in Branch Master before continuing.",
+  "Branch location could not be verified. Verify the linked Branch in Branch Master.":
+    "Branch location could not be verified. Verify the linked Branch in Branch Master.",
+  "Branch GPS coordinates are invalid. Verify Branch Master GPS before continuing.":
+    "Branch GPS coordinates are invalid. Verify Branch Master GPS before continuing.",
+  "Branch GPS target snapshot is invalid. Review the Branch Job target before continuing.":
+    "Branch GPS target snapshot is invalid. Review the Branch Job target before continuing.",
+  "GPS coordinates could not be verified. Please retry.":
+    "GPS coordinates could not be verified. Please retry.",
+  "You are {distance} meters away from the ATM. Must be within 20 meters.":
+    "You are {distance} meters away from the ATM. Must be within 20 meters.",
+  "You are {distance} meters away from the Branch. Must be within 20 meters.":
+    "You are {distance} meters away from the Branch. Must be within 20 meters.",
   "GPS capture timestamp is required. Capture GPS again before completing the job.":
     "GPS capture timestamp is required. Capture GPS again before completing the job.",
   "GPS capture timestamp is invalid. Capture GPS again before completing the job.":
@@ -818,8 +893,8 @@ export const employeeEnglish = {
     "Select a cleaner type to complete this cleaning job.",
   "Enter the outsourced cleaner's name.":
     "Enter the outsourced cleaner's name.",
-  "The server will validate your GPS coordinates. Once completed, you cannot continue working on this job unless an authorized user changes its status.":
-    "The server will validate your GPS coordinates. Once completed, you cannot continue working on this job unless an authorized user changes its status.",
+  "After you confirm, a fresh GPS position will be checked by the server. Once completed, you cannot continue working on this job unless an authorized user changes its status.":
+    "After you confirm, a fresh GPS position will be checked by the server. Once completed, you cannot continue working on this job unless an authorized user changes its status.",
   Cancel: "Cancel",
   "Confirm completion": "Confirm completion",
   "Job Photos": "Job Photos",
@@ -1312,6 +1387,8 @@ const employeeTamil: Dictionary = {
   "Completed date": "முடிக்கப்பட்ட தேதி",
   "Assigned ATM location collection and correction tasks will appear here.":
     "ஒதுக்கப்பட்ட ATM இருப்பிடச் சேகரிப்பு மற்றும் திருத்தப் பணிகள் இங்கே தோன்றும்.",
+  "Assigned ATM and Branch location collection and correction tasks will appear here.":
+    "ஒதுக்கப்பட்ட ATM மற்றும் கிளை இருப்பிடச் சேகரிப்பு மற்றும் திருத்தப் பணிகள் இங்கே தோன்றும்.",
   "Initial location collection": "முதல் இருப்பிடச் சேகரிப்பு",
   "Location correction": "இருப்பிடத் திருத்தம்",
   "Assigned date": "ஒதுக்கப்பட்ட தேதி",
@@ -1339,6 +1416,37 @@ const employeeTamil: Dictionary = {
   "Location proposal": "இருப்பிட முன்மொழிவு",
   "Submit a proposal only after visiting this ATM.":
     "இந்த ATM-ஐ நேரில் பார்வையிட்ட பிறகே முன்மொழிவைச் சமர்ப்பிக்கவும்.",
+  "Submit a proposal only after visiting this Branch.":
+    "இந்தக் கிளையை நேரில் பார்வையிட்ட பிறகே முன்மொழிவைச் சமர்ப்பிக்கவும்.",
+  "Branch Location Not Configured": "கிளையின் இருப்பிடம் பதிவு செய்யப்படவில்லை",
+  "The official location for this Branch has not been configured. If you are currently at the Branch, submit your current location for Admin approval.":
+    "இந்தக் கிளையின் அதிகாரப்பூர்வ இருப்பிடம் பதிவு செய்யப்படவில்லை. நீங்கள் தற்போது கிளையில் இருந்தால், உங்கள் தற்போதைய இருப்பிடத்தை நிர்வாகியின் ஒப்புதலுக்கு அனுப்பவும்.",
+  "Submit Current Location": "தற்போதைய இருப்பிடத்தை அனுப்பவும்",
+  "Waiting for Admin Approval": "நிர்வாக ஒப்புதலுக்காகக் காத்திருக்கிறது",
+  "Your location request has been submitted successfully. Please wait for Admin approval.":
+    "உங்கள் இருப்பிடக் கோரிக்கை வெற்றிகரமாகச் சமர்ப்பிக்கப்பட்டது. நிர்வாக ஒப்புதலுக்காகக் காத்திருக்கவும்.",
+  "Refresh Status": "நிலையைப் புதுப்பிக்கவும்",
+  "Location request rejected": "இருப்பிடக் கோரிக்கை நிராகரிக்கப்பட்டது",
+  "Capture your current GPS location again and resubmit for Admin approval.":
+    "உங்கள் தற்போதைய GPS இருப்பிடத்தை மீண்டும் பதிவு செய்து நிர்வாக ஒப்புதலுக்கு மறுசமர்ப்பிக்கவும்.",
+  "Branch location request submitted for Admin approval.":
+    "கிளை இருப்பிடக் கோரிக்கை நிர்வாக ஒப்புதலுக்குச் சமர்ப்பிக்கப்பட்டது.",
+  "Branch unavailable": "கிளை கிடைக்கவில்லை",
+  "Capture Current Location": "தற்போதைய இருப்பிடத்தைப் பதிவு செய்யவும்",
+  "Capture Current Location Again": "தற்போதைய இருப்பிடத்தை மீண்டும் பதிவு செய்யவும்",
+  "I confirm I am currently at this Branch.":
+    "நான் தற்போது இந்தக் கிளையில் இருப்பதை உறுதிப்படுத்துகிறேன்.",
+  "Capture a fresh, valid GPS location before submitting.":
+    "சமர்ப்பிக்கும் முன் புதிய, சரியான GPS இருப்பிடத்தைப் பதிவு செய்யவும்.",
+  "Could not refresh Branch location request status.":
+    "கிளை இருப்பிடக் கோரிக்கை நிலையைப் புதுப்பிக்க முடியவில்லை.",
+  "Allow location access when your browser asks, then capture your current location.":
+    "உலாவி கேட்கும்போது இருப்பிட அணுகலை அனுமதித்து, தற்போதைய இருப்பிடத்தைப் பதிவு செய்யவும்.",
+  "A Location Task is already active for this Branch.":
+    "இந்தக் கிளைக்கு ஏற்கனவே இருப்பிடப் பணி செயலில் உள்ளது.",
+  "Continue through your assigned Location Task in Location Tasks.":
+    "இருப்பிடப் பணிகள் பகுதியில் உங்களுக்கு ஒதுக்கப்பட்ட பணியைத் தொடரவும்.",
+  "Open Location Tasks": "இருப்பிடப் பணிகளைத் திறக்கவும்",
   "This task is awaiting admin review. Do not submit another proposal.":
     "இந்தப் பணி நிர்வாகியின் மதிப்பாய்வுக்காகக் காத்திருக்கிறது. மற்றொரு முன்மொழிவைச் சமர்ப்பிக்க வேண்டாம்.",
   "Start this task before submitting a location proposal.":
@@ -1518,6 +1626,9 @@ const employeeTamil: Dictionary = {
   "Job status summary": "வேலை நிலைச் சுருக்கம்",
   "Job workflow progress": "வேலை வழிப் பணிமுன்னேற்றம்",
   "Maintenance Work": "பராமரிப்புப் பணி",
+  "Work instructions": "பணிக்கான வழிமுறைகள்",
+  "Before Maintenance Photos": "வேலைக்கு முன் புகைப்படங்கள்",
+  "After Maintenance Photos": "வேலை முடிந்த பின் புகைப்படங்கள்",
   "Before Photos": "முன் படங்கள்",
   "After Photos": "பின் படங்கள்",
   "Materials & Additional Workers": "பொருட்கள் மற்றும் கூடுதல் பணியாளர்கள்",
@@ -1571,6 +1682,7 @@ const employeeTamil: Dictionary = {
   "Assigned jobs: {count}": "ஒதுக்கப்பட்ட வேலைகள்: {count}",
   Previous: "முந்தையது",
   Next: "அடுத்தது",
+  Pause: "இடைநிறுத்து",
   "Record your workday and review attendance history.":
     "வருகையைப் பதிவு செய்து முந்தைய பதிவுகளைப் பார்க்கவும்.",
   "Back to Dashboard": "முகப்புக்குத் திரும்பவும்",
@@ -1641,8 +1753,22 @@ const employeeTamil: Dictionary = {
   "Upload all 3 Before photos to enable putting this job on hold.":
     "வேலையை நிறுத்த, மூன்று முன் படங்களையும் பதிவேற்றவும்.",
   "Complete Job": "வேலையை முடிக்கவும்",
+  "Verifying location...": "இருப்பிடம் சரிபார்க்கப்படுகிறது...",
+  "Completing...": "முடிக்கப்படுகிறது...",
+  "Verified on completion": "முடிக்கும்போது சரிபார்க்கப்படும்",
+  "A fresh location is verified when you confirm completion.":
+    "முடிப்பதை உறுதிப்படுத்தும்போது புதிய இருப்பிடம் சரிபார்க்கப்படும்.",
+  "Save all three Before and After photos before completing this job.":
+    "இந்த வேலையை முடிப்பதற்கு முன் மூன்று முன் மற்றும் மூன்று பின் படங்களையும் சேமிக்கவும்.",
+  "Wait for photo processing to finish before completing this job.":
+    "இந்த வேலையை முடிப்பதற்கு முன் படச் செயலாக்கம் முடியும் வரை காத்திருக்கவும்.",
   "No hold reason was recorded.":
     "வேலையை நிறுத்தியதற்கான காரணம் பதிவு செய்யப்படவில்லை.",
+  "Work is safely paused": "பணி பாதுகாப்பாக நிறுத்தி வைக்கப்பட்டுள்ளது",
+  "Your saved job information and photos are preserved.":
+    "சேமித்த வேலை விவரங்களும் புகைப்படங்களும் பாதுகாக்கப்பட்டுள்ளன.",
+  "Paused at": "நிறுத்திய நேரம்",
+  "Total photos": "மொத்த புகைப்படங்கள்",
   "Remaining work": "மீதமுள்ள பணி",
   "Review and complete": "சரிபார்த்து முடிக்கவும்",
   "Job Completion Review": "வேலை முடிப்பு மதிப்பாய்வு",
@@ -1729,6 +1855,8 @@ const employeeTamil: Dictionary = {
     "கோரிய பணியை முடித்து, பயன்படுத்திய பொருட்களைப் பதிவு செய்யவும்.",
   "Continue fieldwork": "களப்பணியைத் தொடரவும்",
   "Continue Work": "பணியைத் தொடரவும்",
+  "Take After Photos": "பணி முடிந்த பின் புகைப்படங்களை எடுக்கவும்",
+  "Pass the Work": "வேலையைத் தற்காலிகமாக நிறுத்தவும்",
   "Save all 3 Before photos to enable Continue Work and putting this job on hold.":
     "தொடரவும் அல்லது வேலையை நிறுத்தி வைக்கவும், முன் படங்கள் 3-ஐயும் சேமிக்கவும்.",
   "Fieldwork progress": "களப்பணி முன்னேற்றம்",
@@ -1740,9 +1868,14 @@ const employeeTamil: Dictionary = {
     "கீழே உள்ள ஒதுக்கப்பட்ட கிளை தகவலைப் பார்க்கவும்.",
   "Stay within 20 m of the assigned ATM. The server checks your location again when you complete the job.":
     "ஒதுக்கப்பட்ட ATM-இன் 20 மீட்டருக்குள் இருங்கள். வேலையை முடிக்கும்போது சேவையகம் உங்கள் இடத்தை மீண்டும் சரிபார்க்கும்.",
+  "Stay within 20 m of the assigned Branch. The server checks your location again when you complete the job.":
+    "ஒதுக்கப்பட்ட கிளையிலிருந்து 20 மீட்டருக்குள் இருங்கள். வேலையை முடிக்கும்போது சேவையகம் உங்கள் இடத்தை மீண்டும் சரிபார்க்கும்.",
+  "Verify your location before proceeding.":
+    "தொடர்வதற்கு முன் உங்கள் இருப்பிடத்தைச் சரிபார்க்கவும்.",
+  "Location verified successfully.":
+    "இருப்பிடம் வெற்றிகரமாகச் சரிபார்க்கப்பட்டது.",
   "Assigned ATM": "ஒதுக்கப்பட்ட ATM",
-  "The current GPS completion check requires an ATM target. Branch-only GPS completion is not supported.":
-    "தற்போதைய GPS முடிப்பு சரிபார்ப்புக்கு ATM இலக்கு தேவை. கிளை மட்டும் உள்ள வேலையில் GPS முடிப்பு ஆதரிக்கப்படவில்லை.",
+  "Distance from Branch": "கிளையிலிருந்து தூரம்",
   "{distance} m": "{distance} மீ",
   "GPS accuracy": "GPS துல்லியம்",
   "±{accuracy} m": "±{accuracy} மீ",
@@ -1870,7 +2003,25 @@ const employeeTamil: Dictionary = {
     "இந்த வேலையை முடிக்க தற்போதைய இடத்தைப் பெறவும்.",
   "Move within 20 m of the ATM and refresh your location to continue.":
     "தொடர ATM-இன் 20 மீட்டருக்குள் சென்று இடத்தைப் புதுப்பிக்கவும்.",
+  "Move within 20 m of the Branch and refresh your location to continue.":
+    "தொடர்வதற்கு, கிளையிலிருந்து 20 மீட்டருக்குள் சென்று இடத்தைப் புதுப்பிக்கவும்.",
   "Complete this job?": "இந்த வேலையை முடிக்கவா?",
+  "ATM location is not configured. Contact an administrator before completing this job.":
+    "ATM இருப்பிடம் அமைக்கப்படவில்லை. வேலையை முடிப்பதற்கு முன் நிர்வாகியைத் தொடர்புகொள்ளவும்.",
+  "Branch location is not configured. Configure valid GPS coordinates in Branch Master before continuing.":
+    "கிளையின் இருப்பிடம் அமைக்கப்படவில்லை. தொடர்வதற்கு முன் Branch Master-இல் சரியான GPS ஆயங்களை அமைக்கவும்.",
+  "Branch location could not be verified. Verify the linked Branch in Branch Master.":
+    "கிளையின் இருப்பிடத்தைச் சரிபார்க்க முடியவில்லை. Branch Master-இல் இணைக்கப்பட்ட கிளையைச் சரிபார்க்கவும்.",
+  "Branch GPS coordinates are invalid. Verify Branch Master GPS before continuing.":
+    "கிளையின் GPS ஆயங்கள் தவறானவை. Branch Master-இல் GPS விவரங்களைச் சரிபார்க்கவும்.",
+  "Branch GPS target snapshot is invalid. Review the Branch Job target before continuing.":
+    "கிளை வேலையின் GPS இலக்கு விவரங்கள் தவறானவை. தொடர்வதற்கு முன் நிர்வாகியைத் தொடர்புகொள்ளவும்.",
+  "GPS coordinates could not be verified. Please retry.":
+    "GPS இடத்தைச் சரிபார்க்க முடியவில்லை. மீண்டும் முயற்சிக்கவும்.",
+  "You are {distance} meters away from the ATM. Must be within 20 meters.":
+    "நீங்கள் ATM-இலிருந்து {distance} மீட்டர் தொலைவில் உள்ளீர்கள். 20 மீட்டருக்குள் இருக்க வேண்டும்.",
+  "You are {distance} meters away from the Branch. Must be within 20 meters.":
+    "நீங்கள் கிளையிலிருந்து {distance} மீட்டர் தொலைவில் உள்ளீர்கள். 20 மீட்டருக்குள் இருக்க வேண்டும்.",
   "GPS capture timestamp is required. Capture GPS again before completing the job.":
     "GPS பதிவு நேரம் தேவை. வேலையை முடிப்பதற்கு முன் GPS-ஐ மீண்டும் பதிவு செய்யவும்.",
   "GPS capture timestamp is invalid. Capture GPS again before completing the job.":
@@ -1888,8 +2039,8 @@ const employeeTamil: Dictionary = {
     "இந்தச் சுத்தம் செய்யும் வேலையை முடிக்க சுத்தம் செய்தவர் வகையைத் தேர்ந்தெடுக்கவும்.",
   "Enter the outsourced cleaner's name.":
     "வெளிப்புறத் துப்புரவுப் பணியாளரின் பெயரை உள்ளிடவும்.",
-  "The server will validate your GPS coordinates. Once completed, you cannot continue working on this job unless an authorized user changes its status.":
-    "உங்கள் GPS இடத்தைச் சரிபார்த்த பிறகு வேலை முடிக்கப்படும். அங்கீகரிக்கப்பட்டவர் நிலையை மாற்றினால் மட்டுமே மீண்டும் வேலை செய்ய முடியும்.",
+  "After you confirm, a fresh GPS position will be checked by the server. Once completed, you cannot continue working on this job unless an authorized user changes its status.":
+    "உறுதிப்படுத்தியதும் புதிய GPS இடத்தைச் சேவையகம் சரிபார்க்கும். வேலை முடிந்த பிறகு, அங்கீகரிக்கப்பட்டவர் நிலையை மாற்றினால் மட்டுமே மீண்டும் வேலை செய்ய முடியும்.",
   Cancel: "ரத்து செய்யவும்",
   "Confirm completion": "முடிப்பதை உறுதிப்படுத்தவும்",
   "Job Photos": "வேலைப் படங்கள்",

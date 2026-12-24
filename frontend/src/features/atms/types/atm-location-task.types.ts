@@ -10,6 +10,19 @@ export type ATMLocationTaskStatus =
   | "REJECTED"
   | "COMPLETED"
   | "CANCELLED";
+export type LocationTargetType = "ATM" | "BRANCH";
+
+export interface LocationTaskBranch {
+  _id: string;
+  branchCode: string;
+  branchName: string;
+  address?: string;
+  city?: string;
+  locationConfigured?: boolean;
+  bankId?: { bankName?: string } | string;
+  regionId?: { name?: string } | string | null;
+  districtId?: { districtName?: string } | string | null;
+}
 
 export interface ATMLocationTaskEmployee {
   _id: string;
@@ -31,7 +44,9 @@ export interface ATMLocationTaskRequest {
 
 export interface ATMLocationTask {
   _id: string;
-  atmId: string | ATM;
+  targetType?: LocationTargetType;
+  atmId?: string | ATM | null;
+  branchId?: string | LocationTaskBranch | null;
   assignedEmployeeId: string | ATMLocationTaskEmployee;
   taskType: ATMLocationTaskType;
   status: ATMLocationTaskStatus;
@@ -70,6 +85,9 @@ export interface ATMLocationTaskListResponse {
 }
 
 export interface ATMLocationTaskFilters {
+  targetType?: LocationTargetType;
+  atmId?: string;
+  branchId?: string;
   status?: ATMLocationTaskStatus;
   taskType?: ATMLocationTaskType;
   assignedEmployeeId?: string;
@@ -78,7 +96,9 @@ export interface ATMLocationTaskFilters {
 }
 
 export interface CreateATMLocationTaskItem {
-  atmId: string;
+  targetType?: LocationTargetType;
+  atmId?: string;
+  branchId?: string;
   employeeId: string;
   taskType: ATMLocationTaskType;
   correctionReason?: string;

@@ -67,6 +67,10 @@ export interface JobBranch {
   regionId?: string;
   districtId?: string;
   locationConfigured?: boolean;
+  location?: {
+    type?: "Point";
+    coordinates?: [number, number];
+  };
 }
 
 export interface JobBranchSnapshot {

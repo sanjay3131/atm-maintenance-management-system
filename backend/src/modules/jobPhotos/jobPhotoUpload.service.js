@@ -6,6 +6,7 @@ import JobPhotoUploadIntent from "./jobPhotoUploadIntent.model.js";
 import JobPhotoUploadAsset from "./jobPhotoUploadAsset.model.js";
 import JobPhoto from "./jobPhotos.model.js";
 import Job from "../jobs/jobs.model.js";
+import { getJobGpsTargetType } from "../jobs/jobGpsTarget.service.js";
 import { JOB_STATUS } from "../../utils/jobStatus.js";
 
 const LEASE_DURATION_MS = 10 * 60 * 1000;
@@ -29,6 +30,28 @@ const MIME_SIGNATURES = [
 const sameId = (left, right) => String(left) === String(right);
 const hashToken = (token) => createHash("sha256").update(token).digest("hex");
 const newTokenHash = () => hashToken(randomBytes(32));
+
+export const resolveJobPhotoTarget = (job) => {
+  const targetType = getJobGpsTargetType(job);
+  if (
+    targetType === "ATM" &&
+    job.atmId &&
+    !job.branchId &&
+    !job.branchSnapshot
+  ) {
+    return { targetType, atmId: job.atmId };
+  }
+  if (
+    targetType === "BRANCH" &&
+    job.branchId &&
+    !job.atmId &&
+    job.branchSnapshot?.branchId &&
+    sameId(job.branchSnapshot.branchId, job.branchId)
+  ) {
+    return { targetType, branchId: job.branchId };
+  }
+  throw new ApiError(409, "Job target is missing or invalid");
+};
 
 export const detectImageMime = (buffer) => {
   const signature = MIME_SIGNATURES.find(({ matches }) => matches(buffer));
@@ -1227,7 +1250,7 @@ const createFinalizationPhoto = async ({
     [
       {
         jobId: job._id,
-        atmId: job.atmId,
+        ...resolveJobPhotoTarget(job),
         uploadIntentId: intent._id,
         photoType: intent.photoType,
         publicId: asset.publicId,

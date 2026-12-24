@@ -2,6 +2,7 @@ import { isAxiosError } from "axios";
 import {
   ArrowLeft,
   Check,
+  CircleAlert,
   Clock3,
   LoaderCircle,
   MapPin,
@@ -29,6 +30,7 @@ import {
   useStartJob,
 } from "@/features/jobs/hooks/useJobLifecycle";
 import { useJobHistory } from "@/features/jobs/hooks/useJobHistory";
+import { useJobMaterialUsage } from "@/features/jobs/hooks/useJobMaterialUsage";
 import { useJob } from "@/features/jobs/hooks/useJob";
 import {
   employeeDisplayLabel,
@@ -123,8 +125,8 @@ function getATM(job: Job) {
   return typeof job.atmId === "object" && job.atmId ? job.atmId : null;
 }
 
-function getHoldReason(history: JobHistoryEntry[]) {
-  const holdEntry = [...history]
+function getHoldHistoryEntry(history: JobHistoryEntry[]) {
+  return [...history]
     .filter(
       (entry) =>
         entry.action === "status_changed" && entry.toStatus === "ON_HOLD",
@@ -134,6 +136,10 @@ function getHoldReason(history: JobHistoryEntry[]) {
         new Date(right.performedAt).getTime() -
         new Date(left.performedAt).getTime(),
     )[0];
+}
+
+function getHoldReason(history: JobHistoryEntry[]) {
+  const holdEntry = getHoldHistoryEntry(history);
   if (!holdEntry?.details || typeof holdEntry.details !== "object") return "";
   const details = holdEntry.details as Record<string, unknown>;
   return typeof details.holdReason === "string"
@@ -178,59 +184,86 @@ function getHistoryActionLabel(
 function WorkflowProgress({ job }: { job: Job }) {
   const { t } = useEmployeeLanguage();
   const stages = getEmployeeWorkflowStages(job);
+  const shortLabels = {
+    gps: "GPS",
+    before: "Before",
+    work: "Maintenance",
+    after: "After",
+    review: "Complete",
+  } as const;
 
   return (
-    <nav aria-label={t("Job workflow progress")} className="min-w-0">
-      <ol className="grid grid-cols-3 gap-1.5 sm:gap-2 lg:grid-cols-6">
+    <nav
+      aria-label={t("Job workflow progress")}
+      className="rounded-2xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-950 sm:p-4"
+    >
+      <ol className="grid grid-cols-5 gap-1">
         {stages.map((stage, index) => (
           <li
             key={stage.id}
-            className="min-w-0"
+            className="relative min-w-0 text-center"
             aria-current={stage.state === "in-progress" ? "step" : undefined}
           >
-            <div
-              className={`flex min-h-16 min-w-0 flex-col items-center justify-center rounded-xl border px-1 py-2 text-center sm:min-h-20 sm:px-2 ${
+            {index > 0 && (
+              <span
+                aria-hidden="true"
+                className={`absolute left-[-50%] right-1/2 top-3.5 h-0.5 ${
+                  stages[index - 1]?.state === "completed"
+                    ? "bg-emerald-500"
+                    : "bg-slate-200 dark:bg-slate-700"
+                }`}
+              />
+            )}
+            <span
+              className={`relative z-10 mx-auto grid size-7 place-items-center rounded-full border-2 text-[10px] font-bold ${
                 stage.state === "completed"
-                  ? "border-emerald-500/30 bg-emerald-50 text-emerald-800 dark:border-emerald-400/20 dark:bg-emerald-950/30 dark:text-emerald-300"
+                  ? "border-emerald-600 bg-emerald-600 text-white"
                   : stage.state === "in-progress"
-                    ? "border-primary/40 bg-primary text-primary-foreground shadow-sm"
+                    ? "border-[#1261d8] bg-[#1261d8] text-white ring-4 ring-blue-100 dark:ring-blue-950"
                     : stage.state === "needs-attention"
-                      ? "border-amber-500/30 bg-amber-50 text-amber-900 dark:bg-amber-950/30 dark:text-amber-200"
-                      : "border-border bg-muted/40 text-muted-foreground"
+                      ? "border-amber-400 bg-amber-50 text-amber-800 dark:bg-amber-950 dark:text-amber-200"
+                      : "border-slate-200 bg-white text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400"
+              }`}
+              aria-label={`${t(stage.label)}: ${t(
+                stage.state === "needs-attention"
+                  ? "Needs attention"
+                  : stage.state === "in-progress"
+                    ? "In progress"
+                    : stage.state === "completed"
+                      ? "Completed"
+                      : "Not started",
+              )}`}
+            >
+              {stage.state === "completed" ? (
+                <Check className="size-4" aria-hidden="true" />
+              ) : stage.state === "needs-attention" ? (
+                <CircleAlert className="size-3.5" aria-hidden="true" />
+              ) : (
+                index + 1
+              )}
+            </span>
+            <span
+              className={`mt-1 block truncate text-[10px] font-semibold leading-4 ${
+                stage.state === "in-progress"
+                  ? "text-blue-700 dark:text-blue-300"
+                  : stage.state === "completed"
+                    ? "text-emerald-700 dark:text-emerald-300"
+                    : "text-slate-500 dark:text-slate-400"
               }`}
             >
-              <span
-                className={`grid size-6 shrink-0 place-items-center rounded-full text-xs font-semibold ${
-                  stage.state === "completed"
-                    ? "bg-emerald-600 text-white"
-                    : stage.state === "in-progress"
-                      ? "bg-white/20 text-white"
-                      : stage.state === "needs-attention"
-                        ? "bg-amber-500/10"
-                        : "bg-background"
-                }`}
-              >
-                {stage.state === "completed" ? (
-                  <Check className="size-3.5" aria-hidden="true" />
-                ) : (
-                  index + 1
-                )}
+              {t(shortLabels[stage.id])}
+            </span>
+            <span className="sr-only">
+              {t(
+                stage.state === "needs-attention"
+                  ? "Needs attention"
+                  : stage.state === "in-progress"
+                    ? "In progress"
+                    : stage.state === "completed"
+                      ? "Completed"
+                      : "Not started",
+              )}
               </span>
-              <span className="mt-1 min-w-0 break-words text-[0.65rem] leading-4 sm:text-xs [overflow-wrap:anywhere]">
-                {t(stage.label)}
-              </span>
-              <span className="mt-0.5 min-w-0 break-words text-[0.6rem] leading-3 [overflow-wrap:anywhere]">
-                {t(
-                  stage.state === "needs-attention"
-                    ? "Needs attention"
-                    : stage.state === "in-progress"
-                      ? "In progress"
-                      : stage.state === "completed"
-                        ? "Completed"
-                        : "Not started",
-                )}
-              </span>
-            </div>
           </li>
         ))}
       </ol>
@@ -264,6 +297,14 @@ export default function EmployeeJobDetailsView() {
   const holdMutation = useHoldJob();
   const jobQuery = useJob(jobId);
   const historyQuery = useJobHistory(jobId);
+  const completedMaterialUsageQuery = useJobMaterialUsage(
+    jobQuery.data &&
+      ["COMPLETED", "VERIFIED", "APPROVED", "CLOSED"].includes(
+        jobQuery.data.status,
+      )
+      ? jobId
+      : "",
+  );
   useEffect(() => {
     if (!hasPendingSelections) return;
 
@@ -381,6 +422,10 @@ export default function EmployeeJobDetailsView() {
   const progress = getEmployeeFieldworkProgress(job);
   const priorityLabel = `${job.priority[0].toUpperCase()}${job.priority.slice(1)}`;
   const history = historyQuery.data ?? EMPTY_HISTORY;
+  const holdHistoryEntry =
+    screen === "on-hold" && historyQuery.isSuccess
+      ? getHoldHistoryEntry(history)
+      : undefined;
   const recordedHoldReason =
     screen === "on-hold" && historyQuery.isSuccess
       ? getHoldReason(history)
@@ -460,7 +505,7 @@ export default function EmployeeJobDetailsView() {
 
   return (
     <main
-      className={`mx-auto w-full min-w-0 max-w-3xl ${screen === "in-progress" ? "pb-56" : "pb-32"} pt-3 ${employeeLanguageClasses(language, "space-y-5 px-3 sm:px-5", "space-y-4 px-3 sm:px-5")}`}
+      className={`employee-job-workflow mx-auto w-full min-w-0 max-w-3xl ${screen === "in-progress" ? "pb-56" : "pb-32"} pt-3 ${employeeLanguageClasses(language, "space-y-5 px-3 sm:px-5", "space-y-4 px-3 sm:px-5")}`}
     >
       <Button
         type="button"
@@ -480,7 +525,7 @@ export default function EmployeeJobDetailsView() {
         }
       >
         <header
-          className="min-w-0 overflow-hidden rounded-2xl bg-slate-950 text-white shadow-sm"
+          className="min-w-0 overflow-hidden rounded-[24px] bg-[#0b2146] text-white"
         >
           <div className="p-4 sm:p-5">
             <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
@@ -561,6 +606,65 @@ export default function EmployeeJobDetailsView() {
             )}
           </section>
         </header>
+        {screen === "completed" && (
+          <section
+            aria-labelledby="employee-job-completed-title"
+            className="overflow-hidden rounded-[24px] border border-emerald-200 bg-white dark:border-emerald-900/60 dark:bg-slate-950/40"
+          >
+            <div className="flex items-start gap-4 bg-emerald-50 p-4 dark:bg-emerald-950/30 sm:p-5">
+              <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-emerald-600 text-white">
+                <Check className="size-6" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <h2
+                  id="employee-job-completed-title"
+                  className="text-xl font-bold tracking-tight text-slate-950 dark:text-slate-100"
+                >
+                  {t("Job completed successfully.")}
+                </h2>
+                <p className="mt-1 break-words text-sm text-slate-600 dark:text-slate-300 [overflow-wrap:anywhere]">
+                  {job.title}
+                </p>
+              </div>
+            </div>
+            <dl className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-4 sm:p-5">
+              <div className="min-w-0 rounded-xl bg-slate-50 p-3 dark:bg-slate-900">
+                <dt className="text-xs text-muted-foreground">
+                  {t("Completed at")}
+                </dt>
+                <dd className="mt-1 break-words text-sm font-semibold [overflow-wrap:anywhere]">
+                  {formatDate(job.completedAt, language) || t("Not available")}
+                </dd>
+              </div>
+              <div className="min-w-0 rounded-xl bg-slate-50 p-3 dark:bg-slate-900">
+                <dt className="text-xs text-muted-foreground">
+                  {t("Total photos")}
+                </dt>
+                <dd className="mt-1 text-sm font-semibold tabular-nums">
+                  {progress.uploaded}/{progress.required}
+                </dd>
+              </div>
+              <div className="min-w-0 rounded-xl bg-slate-50 p-3 dark:bg-slate-900">
+                <dt className="text-xs text-muted-foreground">
+                  {t("Materials Used")}
+                </dt>
+                <dd className="mt-1 text-sm font-semibold tabular-nums">
+                  {completedMaterialUsageQuery.isSuccess
+                    ? completedMaterialUsageQuery.data.length
+                    : t("Not available")}
+                </dd>
+              </div>
+              <div className="min-w-0 rounded-xl bg-slate-50 p-3 dark:bg-slate-900">
+                <dt className="text-xs text-muted-foreground">
+                  {t("Additional Workers")}
+                </dt>
+                <dd className="mt-1 text-sm font-semibold tabular-nums">
+                  {job.additionalWorkers?.length ?? 0}
+                </dd>
+              </div>
+            </dl>
+          </section>
+        )}
         {screen !== "in-progress" && <WorkflowProgress job={job} />}
       </div>
 
@@ -610,63 +714,110 @@ export default function EmployeeJobDetailsView() {
       )}
 
       {screen === "on-hold" && (
-        <section className="space-y-4 rounded-2xl border border-amber-400/40 bg-amber-50 p-4 dark:border-amber-500/30 dark:bg-amber-950/20 sm:p-5">
-          <div className="flex items-start gap-3">
-            <span className="grid size-10 shrink-0 place-items-center rounded-full bg-amber-500/15 text-amber-800 dark:text-amber-200">
-              <Pause className="size-5" aria-hidden="true" />
+        <section className="overflow-hidden rounded-[24px] border border-amber-200 bg-white dark:border-amber-900/60 dark:bg-slate-950/40">
+          <div className="flex items-start gap-4 bg-amber-50 p-4 dark:bg-amber-950/30 sm:p-5">
+            <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200">
+              <Pause className="size-6" aria-hidden="true" />
             </span>
             <div className="min-w-0">
-              <p className="text-base font-semibold">{t("Work is paused")}</p>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {t("Hold Reason")}
+              <h2 className="text-xl font-bold tracking-tight text-slate-950 dark:text-slate-100">
+                {t("Work is safely paused")}
+              </h2>
+              <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+                {t("Your saved job information and photos are preserved.")}
               </p>
             </div>
           </div>
-          {historyQuery.isLoading ? (
-            <p role="status" className="text-sm text-muted-foreground">
-              {t("Loading history...")}
-            </p>
-          ) : historyQuery.isError ? (
+          <div className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-4 sm:p-5">
+            <div className="min-w-0 rounded-xl bg-slate-50 p-3 dark:bg-slate-900">
+              <p className="text-xs text-muted-foreground">{t("Job ID")}</p>
+              <p className="mt-1 break-words text-sm font-semibold [overflow-wrap:anywhere]">
+                {job.jobId}
+              </p>
+            </div>
+            <div className="min-w-0 rounded-xl bg-slate-50 p-3 dark:bg-slate-900">
+              <p className="text-xs text-muted-foreground">
+                {t(
+                  target.type === "BRANCH"
+                    ? "Branch Information"
+                    : "ATM Information",
+                )}
+              </p>
+              <p className="mt-1 break-words text-sm font-semibold [overflow-wrap:anywhere]">
+                {target.identity || target.name || t("Not available")}
+              </p>
+            </div>
+            <div className="min-w-0 rounded-xl bg-slate-50 p-3 dark:bg-slate-900">
+              <p className="text-xs text-muted-foreground">{t("Paused at")}</p>
+              <p className="mt-1 break-words text-sm font-semibold [overflow-wrap:anywhere]">
+                {formatDate(holdHistoryEntry?.performedAt, language) ||
+                  t("Not available")}
+              </p>
+            </div>
+            <div className="min-w-0 rounded-xl bg-slate-50 p-3 dark:bg-slate-900">
+              <p className="text-xs text-muted-foreground">
+                {t("Photo evidence")}
+              </p>
+              <p className="mt-1 break-words text-sm font-semibold tabular-nums [overflow-wrap:anywhere]">
+                {t("{count} of {required} photos uploaded", {
+                  count: progress.uploaded,
+                  required: progress.required,
+                })}
+              </p>
+            </div>
+          </div>
+          <div className="space-y-4 px-4 pb-4 sm:px-5 sm:pb-5">
+            <div className="space-y-1">
+              <p className="text-sm font-semibold">{t("Hold Reason")}</p>
+              {historyQuery.isLoading ? (
+                <p role="status" className="text-sm text-muted-foreground">
+                  {t("Loading history...")}
+                </p>
+              ) : historyQuery.isError ? (
+                <div className="space-y-2">
+                  <p role="alert" className="text-sm text-destructive">
+                    {t("Unable to load job history.")}
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="min-h-11"
+                    onClick={() => void historyQuery.refetch()}
+                    disabled={historyQuery.isFetching}
+                  >
+                    {historyQuery.isFetching ? t("Retrying...") : t("Retry")}
+                  </Button>
+                </div>
+              ) : (
+                <p className="break-words text-sm leading-6 text-muted-foreground [overflow-wrap:anywhere]">
+                  {recordedHoldReason || t("No hold reason was recorded.")}
+                </p>
+              )}
+            </div>
             <div className="space-y-2">
-              <p role="alert" className="text-sm text-destructive">
-                {t("Unable to load job history.")}
-              </p>
-              <Button
-                type="button"
-                variant="outline"
-                className="min-h-11"
-                onClick={() => void historyQuery.refetch()}
-                disabled={historyQuery.isFetching}
-              >
-                {historyQuery.isFetching ? t("Retrying...") : t("Retry")}
-              </Button>
-            </div>
-          ) : (
-            <div>
-              <p className="mt-1 break-words text-sm leading-6 [overflow-wrap:anywhere]">
-                {recordedHoldReason || t("No hold reason was recorded.")}
-              </p>
-            </div>
-          )}
-          <div className="space-y-2">
-            <p className="text-sm font-semibold">{t("Remaining work")}</p>
-            <div className="grid grid-cols-2 gap-2">
-              <div className="rounded-xl bg-background/80 p-3">
-                <p className="text-xs text-muted-foreground">{t("Before photos")}</p>
-                <p className="mt-1 text-lg font-semibold tabular-nums">
-                  {progress.before}/{EMPLOYEE_REQUIRED_PHOTOS_PER_TYPE}
-                </p>
+              <p className="text-sm font-semibold">{t("Remaining work")}</p>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="rounded-xl bg-background/80 p-3">
+                  <p className="text-xs text-muted-foreground">
+                    {t("Before photos")}
+                  </p>
+                  <p className="mt-1 text-lg font-semibold tabular-nums">
+                    {progress.before}/{EMPLOYEE_REQUIRED_PHOTOS_PER_TYPE}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-background/80 p-3">
+                  <p className="text-xs text-muted-foreground">
+                    {t("After photos")}
+                  </p>
+                  <p className="mt-1 text-lg font-semibold tabular-nums">
+                    {progress.after}/{EMPLOYEE_REQUIRED_PHOTOS_PER_TYPE}
+                  </p>
+                </div>
               </div>
-              <div className="rounded-xl bg-background/80 p-3">
-                <p className="text-xs text-muted-foreground">{t("After photos")}</p>
-                <p className="mt-1 text-lg font-semibold tabular-nums">
-                  {progress.after}/{EMPLOYEE_REQUIRED_PHOTOS_PER_TYPE}
-                </p>
-              </div>
+              <p className="rounded-xl bg-background/80 p-3 text-sm text-muted-foreground">
+                {t("Get your current location to complete this job.")}
+              </p>
             </div>
-            <p className="rounded-xl bg-background/80 p-3 text-sm text-muted-foreground">
-              {t("Get your current location to complete this job.")}
-            </p>
           </div>
         </section>
       )}

@@ -134,6 +134,8 @@ const setLocation = (branch, location, actorId) => {
     branch.locationCapturedAt = null;
     branch.locationCapturedBy = null;
     branch.locationAccuracy = null;
+    branch.locationRequestWindowOpen = false;
+    branch.locationRequestApproved = false;
     return;
   }
   if (location === undefined) return;
@@ -142,6 +144,8 @@ const setLocation = (branch, location, actorId) => {
   branch.locationCapturedAt = new Date();
   branch.locationCapturedBy = actorId;
   branch.locationAccuracy = null;
+  branch.locationRequestWindowOpen = false;
+  branch.locationRequestApproved = false;
 };
 
 const populatedBranchById = async (id, includeDeleted = false) => {
@@ -285,6 +289,10 @@ export const updateBranch = async (id, data, actorId) => {
     if (data.city !== undefined) branch.city = data.city;
     if (hasGeographyChange) Object.assign(branch, geography);
     setLocation(branch, data.location, actorId);
+    if (data.location !== undefined) {
+      branch.locationWorkflowRevision =
+        (branch.locationWorkflowRevision ?? 0) + 1;
+    }
     branch.updatedBy = actorId;
     await branch.save({ session });
     return branch;

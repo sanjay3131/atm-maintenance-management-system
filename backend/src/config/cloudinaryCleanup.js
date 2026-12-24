@@ -136,7 +136,16 @@ export const getStorageStats = async () => {
       { $match: { isExpired: false } },
       {
         $group: {
-          _id: "$atmId",
+          _id: {
+            targetType: { $ifNull: ["$targetType", "ATM"] },
+            targetId: {
+              $cond: [
+                { $eq: [{ $ifNull: ["$targetType", "ATM"] }, "BRANCH"] },
+                "$branchId",
+                "$atmId",
+              ],
+            },
+          },
           totalPhotos: { $sum: 1 },
           totalSize: { $sum: "$size" },
           oldestPhoto: { $min: "$uploadedAt" },
@@ -146,17 +155,77 @@ export const getStorageStats = async () => {
       {
         $lookup: {
           from: "atms",
-          localField: "_id",
+          localField: "_id.targetId",
           foreignField: "_id",
           as: "atm",
         },
       },
-      { $unwind: "$atm" },
+      {
+        $lookup: {
+          from: "branches",
+          localField: "_id.targetId",
+          foreignField: "_id",
+          as: "branch",
+        },
+      },
+      {
+        $addFields: {
+          target: {
+            $cond: [
+              { $eq: ["$_id.targetType", "BRANCH"] },
+              { $arrayElemAt: ["$branch", 0] },
+              { $arrayElemAt: ["$atm", 0] },
+            ],
+          },
+        },
+      },
+      { $unwind: "$target" },
       {
         $project: {
-          atmId: "$_id",
-          atmName: "$atm.locationName",
-          bank: "$atm.bank",
+          targetType: "$_id.targetType",
+          targetId: "$_id.targetId",
+          atmId: {
+            $cond: [
+              { $eq: ["$_id.targetType", "ATM"] },
+              "$_id.targetId",
+              null,
+            ],
+          },
+          branchId: {
+            $cond: [
+              { $eq: ["$_id.targetType", "BRANCH"] },
+              "$_id.targetId",
+              null,
+            ],
+          },
+          targetName: {
+            $cond: [
+              { $eq: ["$_id.targetType", "BRANCH"] },
+              "$target.branchName",
+              "$target.locationName",
+            ],
+          },
+          atmName: {
+            $cond: [
+              { $eq: ["$_id.targetType", "ATM"] },
+              "$target.locationName",
+              null,
+            ],
+          },
+          branchName: {
+            $cond: [
+              { $eq: ["$_id.targetType", "BRANCH"] },
+              "$target.branchName",
+              null,
+            ],
+          },
+          bank: {
+            $cond: [
+              { $eq: ["$_id.targetType", "BRANCH"] },
+              "$target.bankId",
+              "$target.bank",
+            ],
+          },
           totalPhotos: 1,
           totalSizeMB: {
             $round: [{ $divide: ["$totalSize", 1024 * 1024] }, 2],

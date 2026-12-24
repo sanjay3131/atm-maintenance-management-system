@@ -129,7 +129,7 @@ test("Before and After uploads share the same independent photo-type flow", () =
 test("After Photos is a dedicated visible workflow section with three saved slots", () => {
   assert.match(panel, /const renderAfterPhotoStep = \(\) =>/);
   assert.match(panel, /id="employee-after-photos"/);
-  assert.match(panel, /\{t\("After-Work Photos"\)\}/);
+  assert.match(panel, /\{t\("After Maintenance Photos"\)\}/);
   assert.match(panel, /aria-label=\{t\("After photo progress"\)\}/);
   assert.match(panel, /Array\.from\(\{\s*length: REQUIRED_PHOTOS_PER_TYPE\s*\}/);
   assert.match(panel, /<AfterPhotoSlot/);
@@ -145,10 +145,14 @@ test("Review and completion remain visible and summarize real readiness evidence
   assert.match(panel, /t\("Completion readiness"\)/);
   assert.match(panel, /recordedMaterials\.length/);
   assert.match(panel, /recordedAdditionalWorkers\.length/);
-  assert.match(panel, /disabled=\{\s*!canComplete/);
+  assert.match(panel, /completeDisabled=\{completionActionDisabled\}/);
   assert.match(panel, /id="employee-job-completion-review-title"/);
   assert.match(panel, /aria-label=\{t\("Missing requirements"\)\}/);
   assert.match(panel, /job\.title/);
+  assert.match(panel, /A fresh location is verified when you confirm completion\./);
+  assert.match(panel, /maximumAge: 0, timeout: 15000/);
+  assert.match(panel, /distanceFromTarget > 20/);
+  assert.match(panel, /getOutsideRadiusMessage\(\s*distanceFromTarget,\s*gpsTarget\.targetType/);
 });
 
 test("before-work screen renders three slots and gates wizard navigation on persisted photos", () => {
@@ -167,8 +171,9 @@ test("before-work screen renders three slots and gates wizard navigation on pers
 
   assert.match(
     panel,
-    /stepId !== "before" \|\|\s*persistedCounts\.before >= REQUIRED_PHOTOS_PER_TYPE/,
+    /if \(stepId === "gps"\) \{\s*return gpsVerifiedForWorkflow && gpsReady;[\s\S]*if \(stepId === "before"\) \{\s*return persistedCounts\.before >= REQUIRED_PHOTOS_PER_TYPE;/,
   );
+  assert.match(panel, /gps: "Verify your location before proceeding\."/);
   assert.match(
     panel,
     /Save all three Before photos to continue to Perform Work\./,

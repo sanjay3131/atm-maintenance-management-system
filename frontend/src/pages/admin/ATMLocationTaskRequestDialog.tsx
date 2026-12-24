@@ -34,7 +34,9 @@ import { canReviewATMLocationRequests } from "@/features/atms/atmLocationRequest
 import { useAuth } from "@/features/auth/auth-context";
 
 const getTaskATMId = (task: ATMLocationTask) =>
-  typeof task.atmId === "string" ? task.atmId : task.atmId._id;
+  typeof task.atmId === "string"
+    ? task.atmId
+    : task.atmId?._id ?? "";
 
 const getRequestATMId = (request?: ATMLocationRequest) =>
   typeof request?.atmId === "string"

@@ -8,6 +8,12 @@ const jobPhotoSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
+    targetType: {
+      type: String,
+      enum: ["ATM", "BRANCH"],
+      default: "ATM",
+      required: true,
+    },
     uploadIntentId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "JobPhotoUploadIntent",
@@ -16,8 +22,17 @@ const jobPhotoSchema = new mongoose.Schema(
     atmId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "ATM",
-      required: true,
+      required: function () {
+        return this.targetType === "ATM";
+      },
       index: true,
+    },
+    branchId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Branch",
+      required: function () {
+        return this.targetType === "BRANCH";
+      },
     },
     photoType: {
       type: String,
@@ -32,7 +47,9 @@ const jobPhotoSchema = new mongoose.Schema(
     },
     url: {
       type: String,
-      required: true,
+      required: function () {
+        return this.isExpired !== true;
+      },
     },
     thumbnailUrl: {
       type: String,
@@ -75,6 +92,19 @@ const jobPhotoSchema = new mongoose.Schema(
     timestamps: true,
   },
 );
+
+jobPhotoSchema.pre("validate", function validateTargetReferences() {
+  const hasATM = Boolean(this.atmId);
+  const hasBranch = Boolean(this.branchId);
+  if (hasATM === hasBranch) {
+    this.invalidate("targetType", "Exactly one ATM or Branch target is required");
+  } else if (
+    (this.targetType === "ATM" && !hasATM) ||
+    (this.targetType === "BRANCH" && !hasBranch)
+  ) {
+    this.invalidate("targetType", "JobPhoto target does not match targetType");
+  }
+});
 
 // Compound indexes
 jobPhotoSchema.index({ jobId: 1, photoType: 1 });

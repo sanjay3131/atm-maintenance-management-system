@@ -58,7 +58,12 @@ export const isRealtimeEvent = (
     return false;
   }
 
-  for (const idField of ["atmId", "locationRequestId"]) {
+  for (const idField of [
+    "atmId",
+    "branchId",
+    "jobId",
+    "locationRequestId",
+  ]) {
     if (
       idField in value.data &&
       !isNonEmptyString(value.data[idField])
@@ -70,7 +75,10 @@ export const isRealtimeEvent = (
   if (
     (value.entityType === "atm-location-task" ||
       value.entityType === "atm-location-request") &&
-    !isNonEmptyString(value.data.atmId)
+    !(
+      isNonEmptyString(value.data.atmId) ||
+      isNonEmptyString(value.data.branchId)
+    )
   ) {
     return false;
   }
@@ -107,19 +115,29 @@ const jobQueryKeys = (event: RealtimeEvent): QueryKey[] => [
 
 const locationQueryKeys = (event: RealtimeEvent): QueryKey[] => [
   ["atm-location-requests"],
+  ["atm-location-tasks"],
+  ["branches"],
   ...(event.entityType === "atm-location-request"
     ? [["atm-location-request", event.entityId] as QueryKey]
     : []),
   ...(typeof event.data.locationRequestId === "string"
     ? [["atm-location-request", event.data.locationRequestId] as QueryKey]
     : []),
-  ["atms"],
-  ["atm", event.data.atmId ?? event.entityId],
+  ...(typeof event.data.branchId === "string"
+    ? [
+        ["branch", event.data.branchId],
+        ["jobs"],
+        ["job"],
+        ["my-jobs"],
+      ]
+    : [
+        ["atms"],
+        ["atm", event.data.atmId ?? event.entityId],
+      ]),
   ...(event.entityType === "atm-location"
     ? []
     : [
         ["my-atm-location-requests"],
-        ["atm-location-tasks"],
         ["dashboard-stats"],
         ["dashboard-recent-activity"],
       ]),

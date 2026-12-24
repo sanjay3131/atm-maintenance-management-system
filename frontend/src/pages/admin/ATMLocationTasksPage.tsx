@@ -1,6 +1,8 @@
-import { useId, useMemo, useState } from "react";
+import { useDeferredValue, useId, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import type { KeyboardEvent, ReactNode } from "react";
 import { toast } from "sonner";
+import { Link } from "react-router-dom";
 import { ExternalLink } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { getATMDisplayId } from "@/features/atms/atmDisplay.utils";
@@ -22,6 +24,7 @@ import {
   useReopenATMLocationTask,
   atmLocationTaskQueryKeys,
 } from "@/features/atms/hooks/useATMLocationTasks";
+import { getATMLocationTasks } from "@/features/atms/services/atm-location-tasks.service";
 import {
   buildBulkATMLocationTaskPayload,
   filterATMLocationTaskInventory,
@@ -32,6 +35,7 @@ import {
   getATMLocationTaskRequestId,
   getLocationTaskActionErrorMessage,
   getLocationTaskATMId,
+  getLocationTaskTargetId,
   getLocationTaskEmployeeId,
   isEligibleLocationTaskEmployee,
   searchEligibleLocationTaskEmployees,
@@ -43,29 +47,52 @@ import {
 } from "@/features/atms/atmLocationTask.utils";
 import type {
   ATMLocationTask,
+  LocationTaskBranch,
   ATMLocationTaskStatus,
   ATMLocationTaskType,
 } from "@/features/atms/types/atm-location-task.types";
 import type { ATM } from "@/features/atms/types/atm.types";
 import { useEmployees } from "@/features/employees/hooks/useEmployees";
 import type { Employee } from "@/services/employee.service";
+import { useBranches } from "@/features/branches/hooks/useBranches";
+import type { Branch } from "@/features/branches/types/branch.types";
 import ATMLocationTaskRequestDialog from "@/pages/admin/ATMLocationTaskRequestDialog";
 
 const PAGE_SIZE = 20;
 const ALL_FILTER = "ALL";
+const ACTIVE_TASK_STATUSES: ATMLocationTaskStatus[] = [
+  "ASSIGNED",
+  "IN_PROGRESS",
+  "ON_HOLD",
+  "PENDING_REVIEW",
+  "REJECTED",
+];
 
 type ActionMode = "reassign" | "reopen" | "cancel";
 
 const statusLabel = (status: ATMLocationTaskStatus) =>
   status.replaceAll("_", " ");
 
-const getATMLabel = (atm?: ATM | null) =>
+const getATMLabel = (atm: ATM | null | undefined) =>
   atm
     ? `${getATMDisplayId(atm)} — ${atm.locationName}`
     : "ATM unavailable";
 
 const getTaskATMObject = (task: ATMLocationTask): ATM | null =>
-  typeof task.atmId === "string" ? null : task.atmId;
+  typeof task.atmId === "object" && task.atmId !== null
+    ? task.atmId
+    : null;
+
+const getTaskBranchObject = (task: ATMLocationTask) =>
+  typeof task.branchId === "string" ? null : task.branchId;
+
+const getTaskTargetType = (task: ATMLocationTask) =>
+  task.targetType === "BRANCH" ? "BRANCH" : "ATM";
+
+const getBranchLabel = (
+  branch?: Pick<Branch, "branchCode" | "branchName"> | LocationTaskBranch | null,
+) =>
+  branch ? `${branch.branchCode} — ${branch.branchName}` : "Branch unavailable";
 
 const getTaskEmployeeLabel = (
   task: ATMLocationTask,
@@ -259,6 +286,17 @@ function EmployeePicker({
 export default function ATMLocationTasksPage() {
   const queryClient = useQueryClient();
   const { data: atms = [], isLoading: atmsLoading, isError: atmsError, refetch: refetchATMs } = useATMs();
+  const [targetType, setTargetType] = useState<"ATM" | "BRANCH">("ATM");
+  const [branchSearch, setBranchSearch] = useState("");
+  const deferredBranchSearch = useDeferredValue(branchSearch);
+  const branchesQuery = useBranches({
+    isActive: true,
+    search: deferredBranchSearch.trim() || undefined,
+    page: 1,
+    limit: 100,
+  });
+  const branches = branchesQuery.data?.branches ?? [];
+  const refetchBranches = branchesQuery.refetch;
   const {
     data: employees = [],
     isLoading: employeesLoading,
@@ -266,11 +304,60 @@ export default function ATMLocationTasksPage() {
     refetch: refetchEmployees,
   } = useEmployees();
   const {
-    data: activeTasks = [],
-    isLoading: activeTasksLoading,
-    isError: activeTasksError,
-    refetch: refetchActiveTasks,
+    data: activeATMTasks = [],
+    isLoading: activeATMTasksLoading,
+    isError: activeATMTasksError,
+    refetch: refetchATMActiveTasks,
   } = useAllActiveATMLocationTasks();
+  const branchActiveTasksQuery = useQuery({
+    queryKey: [...atmLocationTaskQueryKeys.active, "BRANCH"],
+    queryFn: async () => {
+      const statusPages = await Promise.all(
+        ACTIVE_TASK_STATUSES.map(async (status) => {
+          const firstPage = await getATMLocationTasks({
+            targetType: "BRANCH",
+            status,
+            page: 1,
+            limit: 100,
+          });
+          const remainingPages = await Promise.all(
+            Array.from(
+              { length: Math.max(0, firstPage.pagination.totalPages - 1) },
+              (_, index) =>
+                getATMLocationTasks({
+                  targetType: "BRANCH",
+                  status,
+                  page: index + 2,
+                  limit: 100,
+                }),
+            ),
+          );
+          return [firstPage, ...remainingPages].flatMap((result) => result.tasks);
+        }),
+      );
+      return statusPages.flat().filter((task) => task.active);
+    },
+    enabled: targetType === "BRANCH",
+  });
+  const activeTasks = useMemo(
+    () =>
+      targetType === "BRANCH"
+        ? branchActiveTasksQuery.data ?? []
+        : activeATMTasks,
+    [activeATMTasks, branchActiveTasksQuery.data, targetType],
+  );
+  const activeTasksLoading =
+    targetType === "BRANCH"
+      ? branchActiveTasksQuery.isLoading
+      : activeATMTasksLoading;
+  const activeTasksError =
+    targetType === "BRANCH"
+      ? branchActiveTasksQuery.isError
+      : activeATMTasksError;
+  const refetchActiveTasks =
+    targetType === "BRANCH"
+      ? branchActiveTasksQuery.refetch
+      : refetchATMActiveTasks;
 
   const [page, setPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState<ATMLocationTaskStatus | "ALL">("ALL");
@@ -278,13 +365,14 @@ export default function ATMLocationTasksPage() {
   const [employeeFilter, setEmployeeFilter] = useState(ALL_FILTER);
   const taskFilters = useMemo(
     () => ({
+      targetType,
       ...(statusFilter !== ALL_FILTER ? { status: statusFilter } : {}),
       ...(taskTypeFilter !== ALL_FILTER ? { taskType: taskTypeFilter } : {}),
       ...(employeeFilter !== ALL_FILTER ? { assignedEmployeeId: employeeFilter } : {}),
       page,
       limit: PAGE_SIZE,
     }),
-    [employeeFilter, page, statusFilter, taskTypeFilter],
+    [employeeFilter, page, statusFilter, targetType, taskTypeFilter],
   );
   const {
     data: taskList,
@@ -303,12 +391,19 @@ export default function ATMLocationTasksPage() {
     [employees],
   );
   const atmsById = useMemo(() => new Map(atms.map((atm) => [atm._id, atm])), [atms]);
-  const activeATMIds = useMemo(
-    () => new Set(activeTasks.filter((task) => task.active).map(getLocationTaskATMId)),
-    [activeTasks],
+  const activeTargetIds = useMemo(
+    () =>
+      new Set(
+        activeTasks
+          .filter(
+            (task) => task.active && getTaskTargetType(task) === targetType,
+          )
+          .map(getLocationTaskTargetId),
+      ),
+    [activeTasks, targetType],
   );
   const [selectedAssignments, setSelectedAssignments] = useState<
-    Record<string, ATMLocationTaskAssignment>
+    Record<string, ATMLocationTaskAssignment & { branch?: Branch }>
   >({});
   const [selectionOrigins, setSelectionOrigins] = useState<
     Record<string, ATMLocationTaskSelectionOrigin>
@@ -399,7 +494,9 @@ export default function ATMLocationTasksPage() {
       (atmId) => !visibleATMIds.has(atmId) && !selectedAssignments[atmId],
     ).length ?? 0;
   const selectedOutsideFiltersCount = Object.keys(selectedAssignments).filter(
-    (atmId) => !visibleATMIds.has(atmId),
+    (atmId) =>
+      targetType === "ATM" &&
+      !visibleATMIds.has(atmId),
   ).length;
 
   const refreshTaskData = async () => {
@@ -422,8 +519,65 @@ export default function ATMLocationTasksPage() {
     setSelectionOrigins(next.origins);
   };
 
+  const toggleBranch = (branch: Branch, checked: boolean) => {
+    const nextAssignments = { ...selectedAssignments };
+    const nextOrigins = { ...selectionOrigins };
+    if (checked) {
+      nextAssignments[branch._id] = {
+        employeeId: bulkEmployeeId,
+        correctionReason: "",
+        branch,
+      };
+      nextOrigins[branch._id] = "manual";
+    } else {
+      delete nextAssignments[branch._id];
+      delete nextOrigins[branch._id];
+    }
+    setSelectedAssignments(nextAssignments);
+    setSelectionOrigins(nextOrigins);
+  };
+
+  const switchTargetType = (nextTargetType: "ATM" | "BRANCH") => {
+    if (nextTargetType === targetType) return;
+    setTargetType(nextTargetType);
+    setPage(1);
+    setStatusFilter("ALL");
+    setTaskTypeFilter("ALL");
+    setEmployeeFilter(ALL_FILTER);
+    setSelectedAssignments({});
+    setSelectionOrigins({});
+    setBulkEmployeeId("");
+    setAutoSelectionNotice("");
+    setDistrictFilter(ALL_FILTER);
+    setRegionFilter(ALL_FILTER);
+    setBankFilter(ALL_FILTER);
+    setATMSearch("");
+    setBranchSearch("");
+    setBulkError("");
+    setBulkDialogOpen(false);
+    setLinkedRequestTask(null);
+    setActionDialog(null);
+  };
+
   const selectBulkEmployee = (employeeId: string) => {
     const employee = eligibleEmployees.find((item) => item._id === employeeId);
+    if (targetType === "BRANCH") {
+      setBulkEmployeeId(employeeId);
+      setSelectedAssignments((current) =>
+        Object.fromEntries(
+          Object.entries(current).map(([branchId, assignment]) => [
+            branchId,
+            { ...assignment, employeeId },
+          ]),
+        ),
+      );
+      setAutoSelectionNotice(
+        employee
+          ? `Selected branches will be assigned to ${getEmployeeDisplayName(employee)}.`
+          : "",
+      );
+      return;
+    }
     const next = selectEmployeeAssignedATMs({
       employeeId,
       assignedAtmIds: employee?.assignedAtmIds ?? [],
@@ -470,6 +624,42 @@ export default function ATMLocationTasksPage() {
   };
 
   const buildSelectedAssignmentPayload = () => {
+    if (targetType === "BRANCH") {
+      const tasks = Object.entries(selectedAssignments).map(
+        ([branchId, assignment]) => {
+          const branch =
+            assignment.branch ??
+            branches.find((candidate) => candidate._id === branchId);
+          const employee = employeesById.get(assignment.employeeId);
+          if (!branch) {
+            throw new Error(
+              "A selected branch is no longer in the current search results. Clear the search and select it again.",
+            );
+          }
+          if (!employee || !isEligibleLocationTaskEmployee(employee)) {
+            throw new Error(
+              `Select an active eligible employee for ${getBranchLabel(branch)}.`,
+            );
+          }
+          return {
+            targetType: "BRANCH" as const,
+            branchId,
+            employeeId: assignment.employeeId,
+            taskType: branch.locationConfigured
+              ? ("LOCATION_CORRECTION" as const)
+              : ("INITIAL_COLLECTION" as const),
+            ...(branch.locationConfigured && assignment.correctionReason?.trim()
+              ? { correctionReason: assignment.correctionReason.trim() }
+              : {}),
+          };
+        },
+      );
+      if (!tasks.length) throw new Error("Select at least one eligible branch.");
+      if (tasks.length > 100) {
+        throw new Error("A bulk assignment can include at most 100 branches.");
+      }
+      return { tasks };
+    }
     for (const [atmId, assignment] of Object.entries(selectedAssignments)) {
       const employee = employeesById.get(assignment.employeeId);
       if (!employee || !isEligibleLocationTaskEmployee(employee)) {
@@ -511,8 +701,10 @@ export default function ATMLocationTasksPage() {
     } catch (error) {
       let message = getBulkATMLocationTaskErrorMessage(
         error,
-        (atmId) =>
-          getATMDisplayId(atmsById.get(atmId)) || "ATM unavailable",
+        (targetId) =>
+          targetType === "BRANCH"
+            ? getBranchLabel(branches.find((branch) => branch._id === targetId))
+            : getATMDisplayId(atmsById.get(targetId)) || "ATM unavailable",
       );
       if (shouldRefreshATMLocationTaskInventory(error)) {
         const refreshed = await refreshBulkConflictInventory();
@@ -528,6 +720,7 @@ export default function ATMLocationTasksPage() {
   const refreshBulkConflictInventory = async () => {
     const results = await Promise.allSettled([
       refetchATMs(),
+      refetchBranches(),
       refetchActiveTasks(),
       refetchTasks(),
     ]);
@@ -610,14 +803,21 @@ export default function ATMLocationTasksPage() {
   const refetchAll = async () => {
     await Promise.all([
       refetchATMs(),
+      refetchBranches(),
       refetchEmployees(),
       refetchActiveTasks(),
       refetchTasks(),
     ]);
   };
 
-  const isInventoryReady = !atmsLoading && !activeTasksLoading && !employeesLoading;
-  const inventoryError = atmsError || activeTasksError || employeesError;
+  const isInventoryReady =
+    (targetType === "ATM" ? !atmsLoading : !branchesQuery.isLoading) &&
+    !activeTasksLoading &&
+    !employeesLoading;
+  const inventoryError =
+    (targetType === "ATM" ? atmsError : branchesQuery.isError) ||
+    activeTasksError ||
+    employeesError;
   const pageCount = taskList?.pagination.totalPages ?? 0;
   const currentTasks = taskList?.tasks ?? [];
   const selectedCount = Object.keys(selectedAssignments).length;
@@ -625,19 +825,43 @@ export default function ATMLocationTasksPage() {
   return (
     <main className="space-y-6 p-4 sm:p-6">
       <header>
-        <h1 className="text-2xl font-bold">ATM Location Tasks</h1>
+        <h1 className="text-2xl font-bold">
+          {targetType === "ATM" ? "ATM Location Tasks" : "Branch Location Tasks"}
+        </h1>
         <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
           Assign initial location collection or correction visits and manage their task lifecycle.
-          Proposed locations are reviewed separately in ATM Location Requests.
+          Proposed locations are reviewed separately in Location Requests.
         </p>
       </header>
+
+      <fieldset className="flex flex-wrap items-center gap-2">
+        <legend className="mr-2 text-sm font-medium">Location target</legend>
+        <Button
+          type="button"
+          variant={targetType === "ATM" ? "default" : "outline"}
+          aria-pressed={targetType === "ATM"}
+          onClick={() => switchTargetType("ATM")}
+        >
+          ATM
+        </Button>
+        <Button
+          type="button"
+          variant={targetType === "BRANCH" ? "default" : "outline"}
+          aria-pressed={targetType === "BRANCH"}
+          onClick={() => switchTargetType("BRANCH")}
+        >
+          Branch
+        </Button>
+      </fieldset>
 
       <section className="rounded-lg border bg-card">
         <div className="flex flex-wrap items-start justify-between gap-3 border-b p-4">
           <div>
             <h2 className="font-semibold">Create location tasks</h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              Choose an employee to auto-select their assigned ATMs, then adjust the selection before explicitly assigning tasks.
+              {targetType === "ATM"
+                ? "Choose an employee to auto-select their assigned ATMs, then adjust the selection before explicitly assigning tasks."
+                : "Search branches, select visits, and assign each selected branch to an eligible employee."}
             </p>
           </div>
           <Button
@@ -652,7 +876,7 @@ export default function ATMLocationTasksPage() {
         {inventoryError ? (
           <div className="p-5" role="alert">
             <p className="font-medium text-destructive">
-              Could not load the complete ATM, employee, or active-task inventory. Assignment is disabled.
+              Could not load the complete {targetType === "ATM" ? "ATM" : "Branch"}, employee, or active-task inventory. Assignment is disabled.
             </p>
             <Button type="button" variant="outline" className="mt-3" onClick={refetchAll}>
               Retry loading
@@ -660,9 +884,10 @@ export default function ATMLocationTasksPage() {
           </div>
         ) : !isInventoryReady ? (
           <div className="p-5 text-sm text-muted-foreground" role="status">
-            Loading complete ATM and active-task inventories…
+            Loading {targetType === "ATM" ? "ATM" : "Branch"} and active-task inventories…
           </div>
         ) : (
+          targetType === "ATM" ? (
           <div className="p-4">
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
               <div>
@@ -800,7 +1025,7 @@ export default function ATMLocationTasksPage() {
                   </div>
                   {filteredATMs.map((atm) => {
                     const selected = Boolean(selectedAssignments[atm._id]);
-                    const hasActiveTask = activeATMIds.has(atm._id);
+                    const hasActiveTask = activeTargetIds.has(atm._id);
                     const locationKnown = typeof atm.locationConfigured === "boolean";
                     const canSelect =
                       selected ||
@@ -888,6 +1113,158 @@ export default function ATMLocationTasksPage() {
               <p role="alert" className="mt-3 text-sm text-destructive">{bulkError}</p>
             )}
           </div>
+          ) : (
+            <div className="p-4">
+              <div className="max-w-xl">
+                <FieldLabel>Search branches</FieldLabel>
+                <input
+                  type="search"
+                  className={inputClass}
+                  placeholder="Branch code, name, city, or address"
+                  value={branchSearch}
+                  onChange={(event) => setBranchSearch(event.target.value)}
+                />
+              </div>
+              <p className="mt-3 text-xs text-muted-foreground">
+                Showing up to 100 active branches matching the search. Select up to 100 branches per assignment.
+              </p>
+              <div className="mt-4 grid gap-3 lg:grid-cols-[minmax(18rem,1fr)_minmax(18rem,1fr)]">
+                <div>
+                  <FieldLabel>Assign selected branches to</FieldLabel>
+                  <EmployeePicker
+                    employees={eligibleEmployees}
+                    value={bulkEmployeeId}
+                    onValueChange={selectBulkEmployee}
+                    label="Search employees by code or name"
+                    placeholder="Search by employee code or name"
+                    disabled={!eligibleEmployees.length}
+                  />
+                </div>
+                <div className="flex items-end">
+                  <p className="text-sm text-muted-foreground">
+                    {selectedBulkEmployee
+                      ? `Selected branches will be assigned to ${getEmployeeDisplayName(selectedBulkEmployee)}.`
+                      : "Choose an employee or assign employees branch by branch."}
+                  </p>
+                </div>
+              </div>
+              {!eligibleEmployees.length && (
+                <p className="mt-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+                  No active eligible employees are available for assignment.
+                </p>
+              )}
+              {branchesQuery.isLoading ? (
+                <p className="mt-4 p-5 text-sm text-muted-foreground" role="status">
+                  Loading branches…
+                </p>
+              ) : branches.length ? (
+                <div className="mt-4 max-h-[36rem] overflow-auto rounded-md border">
+                  <div className="hidden grid-cols-[2rem_minmax(12rem,1.5fr)_minmax(10rem,1fr)_minmax(14rem,1.2fr)] gap-3 border-b bg-muted/50 px-3 py-2 text-xs font-semibold uppercase text-muted-foreground sm:grid">
+                    <span />
+                    <span>Branch</span>
+                    <span>Task type</span>
+                    <span>Assigned employee</span>
+                  </div>
+                  {branches.map((branch) => {
+                    const selected = Boolean(selectedAssignments[branch._id]);
+                    const hasActiveTask = activeTargetIds.has(branch._id);
+                    const canSelect =
+                      selected ||
+                      (!hasActiveTask &&
+                        eligibleEmployees.length > 0 &&
+                        selectedCount < 100);
+                    const branchBank =
+                      typeof branch.bankId === "string"
+                        ? "Bank unavailable"
+                        : branch.bankId.bankName;
+                    const branchDistrict =
+                      typeof branch.districtId === "string"
+                        ? "District unavailable"
+                        : branch.districtId?.districtName ?? "Unmapped geography";
+                    const branchRegion =
+                      typeof branch.regionId === "string"
+                        ? "Region unavailable"
+                        : branch.regionId?.name ?? "—";
+                    return (
+                      <div
+                        key={branch._id}
+                        className="grid grid-cols-[2rem_minmax(0,1fr)] items-center gap-3 border-b px-3 py-3 last:border-b-0 sm:grid-cols-[2rem_minmax(12rem,1.5fr)_minmax(10rem,1fr)_minmax(14rem,1.2fr)]"
+                      >
+                        <input
+                          aria-label={`Select ${getBranchLabel(branch)}`}
+                          type="checkbox"
+                          checked={selected}
+                          disabled={!canSelect}
+                          onChange={(event) => toggleBranch(branch, event.target.checked)}
+                          className="size-4 accent-primary"
+                        />
+                        <div className="col-start-2 min-w-0 sm:col-start-auto">
+                          <div className="font-medium">{getBranchLabel(branch)}</div>
+                          <div className="truncate text-xs text-muted-foreground">
+                            {[branchBank, branch.city, branchDistrict, branchRegion]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </div>
+                          <div className="text-xs text-muted-foreground">
+                            {branch.address || "Address unavailable"}
+                          </div>
+                          {hasActiveTask && (
+                            <div className="text-xs text-amber-700">Active location task exists</div>
+                          )}
+                        </div>
+                        <div className="col-start-2 text-sm sm:col-start-auto">
+                          {branch.locationConfigured ? "Location correction" : "Initial collection"}
+                        </div>
+                        {selected ? (
+                          <div className="col-start-2 space-y-2 sm:col-start-auto">
+                            <EmployeePicker
+                              employees={eligibleEmployees}
+                              value={selectedAssignments[branch._id]?.employeeId ?? ""}
+                              onValueChange={(employeeId) =>
+                                updateAssignment(branch._id, { employeeId })
+                              }
+                              label={`Employee for ${getBranchLabel(branch)}`}
+                              placeholder="Search employee"
+                              disabled={!eligibleEmployees.length}
+                            />
+                            {branch.locationConfigured && (
+                              <input
+                                aria-label={`Optional correction reason for ${getBranchLabel(branch)}`}
+                                className={inputClass}
+                                placeholder="Correction reason (optional)"
+                                value={selectedAssignments[branch._id]?.correctionReason ?? ""}
+                                onChange={(event) =>
+                                  updateAssignment(branch._id, {
+                                    correctionReason: event.target.value,
+                                  })
+                                }
+                              />
+                            )}
+                          </div>
+                        ) : (
+                          <span className="col-start-2 text-sm text-muted-foreground sm:col-start-auto">
+                            Select branch to assign
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="mt-4 rounded-md border p-6 text-center text-sm text-muted-foreground">
+                  No active branches match this search.
+                </p>
+              )}
+              {branchesQuery.isError && (
+                <p className="mt-3 text-sm text-destructive" role="alert">
+                  Could not load branches. Assignment is disabled.
+                </p>
+              )}
+              {bulkError && !bulkDialogOpen && (
+                <p role="alert" className="mt-3 text-sm text-destructive">{bulkError}</p>
+              )}
+            </div>
+          )
         )}
       </section>
 
@@ -969,7 +1346,7 @@ export default function ATMLocationTasksPage() {
               <table className="w-full min-w-[920px] text-left text-sm">
                 <thead className="bg-muted/50 text-xs uppercase text-muted-foreground">
                   <tr>
-                    <th className="px-4 py-3">ATM</th>
+                    <th className="px-4 py-3">{targetType === "ATM" ? "ATM" : "Branch"}</th>
                     <th className="px-4 py-3">District / region</th>
                     <th className="px-4 py-3">Type</th>
                     <th className="px-4 py-3">Employee</th>
@@ -980,8 +1357,36 @@ export default function ATMLocationTasksPage() {
                 </thead>
                 <tbody className="divide-y">
                   {currentTasks.map((task) => {
+                    const taskTargetType = getTaskTargetType(task);
                     const atmId = getLocationTaskATMId(task);
                     const atm = atmsById.get(atmId) ?? getTaskATMObject(task);
+                    const branch =
+                      getTaskBranchObject(task) ??
+                      branches.find(
+                        (candidate) =>
+                          candidate._id === getLocationTaskTargetId(task),
+                      ) ??
+                      null;
+                    const targetLabel =
+                      taskTargetType === "BRANCH"
+                        ? getBranchLabel(branch)
+                        : getATMDisplayId(atm) || "ATM unavailable";
+                    const targetDetails =
+                      taskTargetType === "BRANCH"
+                        ? branch?.address || branch?.city || "Branch details unavailable"
+                        : atm?.locationName ?? "Location unavailable";
+                    const targetDistrict =
+                      taskTargetType === "BRANCH"
+                        ? typeof branch?.districtId === "string"
+                          ? "—"
+                          : branch?.districtId?.districtName ?? "—"
+                        : atm?.districtId?.districtName ?? "—";
+                    const targetRegion =
+                      taskTargetType === "BRANCH"
+                        ? typeof branch?.regionId === "string"
+                          ? "—"
+                          : branch?.regionId?.name ?? "—"
+                        : atm?.regionId?.name ?? "—";
                     const linkedRequestId = getATMLocationTaskRequestId(task);
                     const linkedRequest = task.locationRequestId;
                     const canReassign = ["ASSIGNED", "IN_PROGRESS", "ON_HOLD"].includes(task.status);
@@ -990,32 +1395,47 @@ export default function ATMLocationTasksPage() {
                       <tr key={task._id} className="align-top">
                         <td className="px-4 py-3">
                           <div className="font-medium">
-                            {getATMDisplayId(atm) || "ATM unavailable"}
+                            {targetLabel}
                           </div>
                           <div className="text-xs text-muted-foreground">
-                            {atm?.locationName ?? "Location unavailable"}
+                            {targetDetails}
                           </div>
                           {linkedRequestId && (
-                            <Button
-                              type="button"
-                              variant="link"
-                              size="sm"
-                              className="mt-1 h-auto whitespace-normal p-0 text-left"
-                              onClick={() => setLinkedRequestTask(task)}
-                            >
-                              Review linked proposal
-                              <ExternalLink aria-hidden="true" />
-                              {typeof linkedRequest === "object" &&
-                                linkedRequest !== null && (
-                                <span className="sr-only">
-                                  {linkedRequest.status} request
-                                </span>
-                              )}
-                            </Button>
+                            taskTargetType === "BRANCH" ? (
+                              <Link
+                                to={`/admin/location-requests/${linkedRequestId}`}
+                                className="mt-1 inline-flex items-center gap-1 text-sm text-primary underline underline-offset-4"
+                              >
+                                Review linked proposal <ExternalLink aria-hidden="true" />
+                                {typeof linkedRequest === "object" &&
+                                  linkedRequest !== null && (
+                                  <span className="sr-only">
+                                    {linkedRequest.status} request
+                                  </span>
+                                )}
+                              </Link>
+                            ) : (
+                              <Button
+                                type="button"
+                                variant="link"
+                                size="sm"
+                                className="mt-1 h-auto whitespace-normal p-0 text-left"
+                                onClick={() => setLinkedRequestTask(task)}
+                              >
+                                Review linked proposal
+                                <ExternalLink aria-hidden="true" />
+                                {typeof linkedRequest === "object" &&
+                                  linkedRequest !== null && (
+                                  <span className="sr-only">
+                                    {linkedRequest.status} request
+                                  </span>
+                                )}
+                              </Button>
+                            )
                           )}
                         </td>
                         <td className="px-4 py-3 text-muted-foreground">
-                          {atm?.districtId?.districtName ?? "—"} / {atm?.regionId?.name ?? "—"}
+                          {targetDistrict} / {targetRegion}
                         </td>
                         <td className="px-4 py-3">{task.taskType === "INITIAL_COLLECTION" ? "Initial collection" : "Location correction"}</td>
                         <td className="px-4 py-3">{getTaskEmployeeLabel(task, employeesById)}</td>
@@ -1077,17 +1497,30 @@ export default function ATMLocationTasksPage() {
         <DialogContent className="max-h-[90vh] overflow-y-auto">
           <DialogTitle>Confirm location task assignments</DialogTitle>
           <DialogDescription>
-            Review the selected ATM and employee pairs before creating the task batch.
+            Review the selected {targetType === "ATM" ? "ATM" : "Branch"} and employee pairs before creating the task batch.
           </DialogDescription>
           <ul className="mt-4 max-h-72 space-y-2 overflow-y-auto rounded-md border p-3 text-sm">
             {Object.entries(selectedAssignments).map(([atmId, assignment]) => {
               const atm = atmsById.get(atmId);
+              const branch =
+                assignment.branch ??
+                branches.find((candidate) => candidate._id === atmId);
               const employee = employeesById.get(assignment.employeeId);
               return (
                 <li key={atmId} className="flex flex-wrap justify-between gap-2 border-b pb-2 last:border-0 last:pb-0">
-                  <span className="font-medium">{atm ? getATMLabel(atm) : "ATM unavailable"}</span>
+                  <span className="font-medium">
+                    {targetType === "BRANCH"
+                      ? getBranchLabel(branch)
+                      : atm
+                        ? getATMLabel(atm)
+                        : "ATM unavailable"}
+                  </span>
                   <span>
-                    {atm?.locationConfigured ? "Correction" : "Initial collection"} ·{" "}
+                    {(targetType === "BRANCH"
+                      ? branch?.locationConfigured
+                      : atm?.locationConfigured)
+                      ? "Correction"
+                      : "Initial collection"} ·{" "}
                     {employee ? getEmployeeDisplayName(employee) : "Employee not selected"}
                   </span>
                 </li>
@@ -1122,7 +1555,17 @@ export default function ATMLocationTasksPage() {
           </DialogTitle>
           <DialogDescription>
             {actionDialog
-              ? `${getATMLabel(atmsById.get(getLocationTaskATMId(actionDialog.task)))} · ${statusLabel(actionDialog.task.status)}`
+              ? `${getTaskTargetType(actionDialog.task) === "BRANCH"
+                  ? getBranchLabel(
+                      getTaskBranchObject(actionDialog.task) ??
+                        branches.find(
+                          (branch) =>
+                            branch._id === getLocationTaskTargetId(actionDialog.task),
+                        ),
+                    )
+                  : getATMLabel(
+                      atmsById.get(getLocationTaskATMId(actionDialog.task)),
+                    )} · ${statusLabel(actionDialog.task.status)}`
               : ""}
           </DialogDescription>
           {actionDialog?.mode !== "cancel" && (

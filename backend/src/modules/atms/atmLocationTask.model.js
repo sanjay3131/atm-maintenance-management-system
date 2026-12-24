@@ -33,10 +33,25 @@ const assignmentHistorySchema = new mongoose.Schema(
 
 const atmLocationTaskSchema = new mongoose.Schema(
   {
+    targetType: {
+      type: String,
+      enum: ["ATM", "BRANCH"],
+      default: "ATM",
+      required: true,
+    },
     atmId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "ATM",
-      required: true,
+      required: function () {
+        return this.targetType !== "BRANCH";
+      },
+    },
+    branchId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Branch",
+      required: function () {
+        return this.targetType === "BRANCH";
+      },
     },
     assignedEmployeeId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -136,9 +151,41 @@ const atmLocationTaskSchema = new mongoose.Schema(
   { timestamps: true },
 );
 
+atmLocationTaskSchema.pre("validate", function () {
+  const hasATM = Boolean(this.atmId);
+  const hasBranch = Boolean(this.branchId);
+  if (hasATM === hasBranch) {
+    this.invalidate("targetType", "Exactly one location target is required");
+  } else if (
+    (this.targetType === "ATM" && !hasATM) ||
+    (this.targetType === "BRANCH" && !hasBranch)
+  ) {
+    this.invalidate("targetType", "Location target does not match targetType");
+  }
+});
+
 atmLocationTaskSchema.index(
   { atmId: 1 },
-  { unique: true, partialFilterExpression: { active: true } },
+  {
+    name: "atmId_active_unique_v2",
+    unique: true,
+    partialFilterExpression: {
+      active: true,
+      atmId: { $type: "objectId" },
+    },
+  },
+);
+atmLocationTaskSchema.index(
+  { branchId: 1 },
+  {
+    name: "branchId_active_unique",
+    unique: true,
+    partialFilterExpression: {
+      active: true,
+      targetType: "BRANCH",
+      branchId: { $type: "objectId" },
+    },
+  },
 );
 atmLocationTaskSchema.index({ assignedEmployeeId: 1, status: 1, createdAt: -1 });
 atmLocationTaskSchema.index({ status: 1, createdAt: -1 });

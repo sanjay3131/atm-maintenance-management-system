@@ -74,6 +74,21 @@ const throwClientAtmIdDuplicateError = (error) => {
   throw new ApiError(409, "Client ATM ID already exists");
 };
 
+const locationTargetData = (value) =>
+  (value.targetType ?? (value.branchId ? "BRANCH" : "ATM")) === "BRANCH"
+    ? {
+        targetType: "BRANCH",
+        branchId: String(value.branchId?._id ?? value.branchId),
+      }
+    : {
+        atmId: String(value.atmId?._id ?? value.atmId),
+      };
+
+const targetLabel = (value) =>
+  (value.targetType ?? (value.branchId ? "BRANCH" : "ATM")) === "BRANCH"
+    ? "Branch"
+    : "ATM";
+
 const translateATMGeographyFenceError = (error) => {
   const message = typeof error?.message === "string" ? error.message : "";
   const bankFence = message.match(/^Geography fence bank (.+) not found$/);
@@ -90,19 +105,20 @@ const translateATMGeographyFenceError = (error) => {
 const notifyLocationRequestAdmins = (request, action, actorId) =>
   createWorkflowNotificationsSafely({
     resolveRecipients: () => resolveActiveNotificationAdminRecipients(actorId),
-    context: `ATM location request ${request._id} ${action}`,
+    context: `${targetLabel(request)} location request ${request._id} ${action}`,
     title:
       action === "submitted"
-        ? "ATM location request submitted"
-        : "ATM location request updated",
+        ? `${targetLabel(request)} location request submitted`
+        : `${targetLabel(request)} location request updated`,
     message:
       action === "submitted"
-        ? "An employee submitted an ATM location proposal for review."
-        : `An employee ${action} an ATM location request.`,
+        ? `An employee submitted a ${targetLabel(request)} location proposal for review.`
+        : `An employee ${action} a ${targetLabel(request)} location request.`,
     data: {
       entityType: "atm-location-request",
       locationRequestId: String(request._id),
-      atmId: String(request.atmId?._id ?? request.atmId),
+      ...locationTargetData(request),
+      ...(request.jobId ? { jobId: String(request.jobId) } : {}),
       ...(request.locationTaskId
         ? { locationTaskId: String(request.locationTaskId) }
         : {}),
@@ -115,49 +131,53 @@ const notifyLocationRequestEmployee = (request, action, actorId) =>
   createWorkflowNotificationsSafely({
     resolveRecipients: () =>
       resolveLocationRequestEmployeeNotificationRecipients(request, actorId),
-    context: `ATM location request ${request._id} ${action}`,
+    context: `${targetLabel(request)} location request ${request._id} ${action}`,
     title:
       action === "approved"
-        ? "ATM location request approved"
-        : "ATM location request rejected",
+        ? `${targetLabel(request)} location request approved`
+        : `${targetLabel(request)} location request rejected`,
     message:
       action === "approved"
-        ? "Your ATM location proposal was approved."
-        : "Your ATM location proposal was rejected.",
+        ? `Your ${targetLabel(request)} location proposal was approved.`
+        : `Your ${targetLabel(request)} location proposal was rejected.`,
     data: {
       entityType: "atm-location-request",
       locationRequestId: String(request._id),
-      atmId: String(request.atmId?._id ?? request.atmId),
+      ...locationTargetData(request),
+      ...(request.jobId ? { jobId: String(request.jobId) } : {}),
       action,
     },
     dedupeKey: `atm-location-request:${request._id}:${action}`,
   });
 
-const locationTaskNotificationCopy = {
-  assigned: {
-    title: "ATM location task assigned to you",
-    message: "An ATM location task has been assigned to you.",
-  },
-  reassigned: {
-    title: "ATM location task reassigned to you",
-    message: "An ATM location task has been reassigned to you.",
-  },
-  reopened: {
-    title: "ATM location task reopened",
-    message: "A rejected ATM location task has been reopened and assigned to you.",
-  },
+const locationTaskNotificationCopy = (task, action) => {
+  const label = targetLabel(task);
+  const article = label === "ATM" ? "An" : "A";
+  const actionLabel =
+    action === "assigned"
+      ? "assigned to you"
+      : action === "reassigned"
+        ? "reassigned to you"
+        : "reopened";
+  return {
+    title: `${label} location task ${actionLabel}`,
+    message:
+      action === "reopened"
+        ? `A rejected ${label} location task has been reopened and assigned to you.`
+        : `${article} ${label} location task has been ${actionLabel}.`,
+  };
 };
 
 const notifyLocationTaskEmployee = (task, action) =>
   createWorkflowNotificationsSafely({
     resolveRecipients: () =>
       resolveAssignedLocationTaskEmployeeNotificationRecipients(task),
-    context: `ATM location task ${task._id} ${action}`,
-    ...locationTaskNotificationCopy[action],
+    context: `${targetLabel(task)} location task ${task._id} ${action}`,
+    ...locationTaskNotificationCopy(task, action),
     data: {
       entityType: "atm-location-task",
       taskId: String(task._id),
-      atmId: String(task.atmId?._id ?? task.atmId),
+      ...locationTargetData(task),
       action,
     },
     dedupeKey: `atm-location-task:${task._id}:${action}:${new Date(
@@ -178,7 +198,10 @@ export const publishLocationRequestUpdated = async (
     entityType: "atm-location-request",
     entityId: request._id,
     action,
-    data: { atmId: String(request.atmId) },
+    data: {
+      ...locationTargetData(request),
+      ...(request.jobId ? { jobId: String(request.jobId) } : {}),
+    },
     resolveRecipients: () => resolveLocationRequestRecipients(request),
   });
 
@@ -196,12 +219,26 @@ export const publishLocationRequestUpdated = async (
     entityId: linkedTask._id,
     action: action === "approved" ? "completed" : "rejected",
     data: {
-      atmId: String(linkedTask.atmId),
+      ...locationTargetData(linkedTask),
       locationRequestId: String(request._id),
     },
     resolveRecipients: () => resolveLocationTaskRecipients(linkedTask),
   });
 };
+
+export const publishBranchLocationRequestsReopened = async (
+  branchId,
+  { publishEvent = publishDomainEventSafely } = {},
+) =>
+  publishEvent({
+    event: "domain:atm-location-request:updated",
+    entityType: "atm-location",
+    entityId: branchId,
+    action: "requests-reopened",
+    data: { targetType: "BRANCH", branchId: String(branchId) },
+    resolveRecipients: () =>
+      resolveLocationRequestRecipients({ branchId }),
+  });
 
 export const publishATMRequestsReopened = async (
   atmId,
@@ -1020,7 +1057,7 @@ export const submitATMLocationRequest = asyncHandler(async (req, res) => {
     entityType: "atm-location-request",
     entityId: request._id,
     action: "submitted",
-    data: { atmId: String(request.atmId) },
+    data: locationTargetData(request),
     resolveRecipients: () => resolveLocationRequestRecipients(request),
   });
   if (request.locationTaskId) {
@@ -1029,7 +1066,7 @@ export const submitATMLocationRequest = asyncHandler(async (req, res) => {
       entityType: "atm-location-task",
       entityId: request.locationTaskId,
       action: "submitted-for-review",
-      data: { atmId: String(request.atmId) },
+      data: locationTargetData(request),
       resolveRecipients: () => resolveLocationRequestRecipients(request),
     });
   }
@@ -1038,7 +1075,13 @@ export const submitATMLocationRequest = asyncHandler(async (req, res) => {
   }
   return res
     .status(201)
-    .json(new ApiResponse(201, request, "ATM location request submitted"));
+    .json(
+      new ApiResponse(
+        201,
+        request,
+        `${targetLabel(request)} location request submitted`,
+      ),
+    );
 });
 
 export const listATMLocationRequests = asyncHandler(async (req, res) => {
@@ -1098,6 +1141,18 @@ export const reopenATMLocationRequests = asyncHandler(async (req, res) => {
     .json(new ApiResponse(200, result, "ATM location requests reopened"));
 });
 
+export const reopenBranchLocationRequests = asyncHandler(async (req, res) => {
+  const result = await reopenATMlocationRequests({
+    targetType: "BRANCH",
+    branchId: req.validatedParams.id,
+    reviewerId: req.user._id,
+  });
+  await publishBranchLocationRequestsReopened(result.branchId);
+  return res
+    .status(200)
+    .json(new ApiResponse(200, result, "Branch location requests reopened"));
+});
+
 export const createATMLocationTasks = asyncHandler(async (req, res) => {
   const tasks = await createBulkATMLocationTasks({
     tasks: req.body.tasks,
@@ -1111,7 +1166,7 @@ export const createATMLocationTasks = asyncHandler(async (req, res) => {
         entityId: task._id,
         action: "assigned",
         data: {
-          atmId: String(task.atmId),
+          ...locationTargetData(task),
           ...(task.locationRequestId
             ? { locationRequestId: String(task.locationRequestId) }
             : {}),
@@ -1150,7 +1205,7 @@ export const startATMLocationTask = asyncHandler(async (req, res) => {
     entityId: task._id,
     action: "started",
     data: {
-      atmId: String(task.atmId),
+      ...locationTargetData(task),
       ...(task.locationRequestId
         ? { locationRequestId: String(task.locationRequestId) }
         : {}),
@@ -1173,7 +1228,7 @@ export const holdATMLocationTask = asyncHandler(async (req, res) => {
     entityId: task._id,
     action: "held",
     data: {
-      atmId: String(task.atmId),
+      ...locationTargetData(task),
       ...(task.locationRequestId
         ? { locationRequestId: String(task.locationRequestId) }
         : {}),
@@ -1196,7 +1251,7 @@ export const resumeATMLocationTask = asyncHandler(async (req, res) => {
     entityId: task._id,
     action: "resumed",
     data: {
-      atmId: String(task.atmId),
+      ...locationTargetData(task),
       ...(task.locationRequestId
         ? { locationRequestId: String(task.locationRequestId) }
         : {}),
@@ -1221,7 +1276,7 @@ export const reassignATMLocationTask = asyncHandler(async (req, res) => {
     entityId: task._id,
     action: "reassigned",
     data: {
-      atmId: String(task.atmId),
+      ...locationTargetData(task),
       ...(task.locationRequestId
         ? { locationRequestId: String(task.locationRequestId) }
         : {}),
@@ -1247,7 +1302,7 @@ export const reopenATMLocationTask = asyncHandler(async (req, res) => {
     entityId: task._id,
     action: "reopened",
     data: {
-      atmId: String(task.atmId),
+      ...locationTargetData(task),
       ...(task.locationRequestId
         ? { locationRequestId: String(task.locationRequestId) }
         : {}),
@@ -1272,7 +1327,7 @@ export const cancelATMLocationTask = asyncHandler(async (req, res) => {
     entityId: task._id,
     action: "cancelled",
     data: {
-      atmId: String(task.atmId),
+      ...locationTargetData(task),
       ...(task.locationRequestId
         ? { locationRequestId: String(task.locationRequestId) }
         : {}),

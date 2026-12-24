@@ -4,6 +4,7 @@ import type {
   ATMLocationRequestListResponse,
   ATMLocationRequestStatus,
   SubmitATMLocationRequestPayload,
+  LocationRequestTargetType,
 } from "../types/atm-location-request.types";
 
 export const submitATMLocationRequest = async (
@@ -18,7 +19,11 @@ export const submitATMLocationRequest = async (
 
 export const getATMLocationRequests = async ({
   status,
+  targetType,
   atmId,
+  branchId,
+  jobId,
+  bankId,
   search,
   districtId,
   regionId,
@@ -27,7 +32,11 @@ export const getATMLocationRequests = async ({
   limit = 20,
 }: {
   status?: ATMLocationRequestStatus;
+  targetType?: LocationRequestTargetType;
   atmId?: string;
+  branchId?: string;
+  jobId?: string;
+  bankId?: string;
   search?: string;
   districtId?: string;
   regionId?: string;
@@ -40,7 +49,11 @@ export const getATMLocationRequests = async ({
     {
       params: {
         ...(status ? { status } : {}),
+        ...(targetType ? { targetType } : {}),
         ...(atmId ? { atmId } : {}),
+        ...(branchId ? { branchId } : {}),
+        ...(jobId ? { jobId } : {}),
+        ...(bankId ? { bankId } : {}),
         ...(search?.trim() ? { search: search.trim() } : {}),
         ...(districtId ? { districtId } : {}),
         ...(regionId ? { regionId } : {}),
@@ -96,5 +109,14 @@ export const reopenATMLocationRequests = async (
       locationRequestReopenedBy: string;
     };
   }>(`/atm/${atmId}/location-requests/reopen`);
+  return response.data.data;
+};
+
+export const reopenBranchLocationRequests = async (
+  branchId: string,
+): Promise<{ branchId: string }> => {
+  const response = await api.post<{ data: { branchId: string } }>(
+    `/atm/branches/${branchId}/location-requests/reopen`,
+  );
   return response.data.data;
 };

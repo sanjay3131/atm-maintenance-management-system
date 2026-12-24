@@ -31,6 +31,21 @@ const geoJsonPointSchema = new mongoose.Schema(
 const normalizeBranchCode = (value) =>
   typeof value === "string" ? value.trim().toUpperCase() : value;
 
+const isValidGeoJSONLocation = (location) => {
+  const coordinates = location?.coordinates;
+  return (
+    location?.type === "Point" &&
+    Array.isArray(coordinates) &&
+    coordinates.length === 2 &&
+    Number.isFinite(coordinates[0]) &&
+    coordinates[0] >= -180 &&
+    coordinates[0] <= 180 &&
+    Number.isFinite(coordinates[1]) &&
+    coordinates[1] >= -90 &&
+    coordinates[1] <= 90
+  );
+};
+
 const branchSchema = new mongoose.Schema(
   {
     branchCode: {
@@ -106,6 +121,44 @@ const branchSchema = new mongoose.Schema(
       default: null,
       min: 0,
     },
+    locationWorkflowRevision: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    locationRequestWindowOpen: {
+      type: Boolean,
+      default: false,
+    },
+    locationRequestApproved: {
+      type: Boolean,
+      default: false,
+    },
+    locationRequestReopenedAt: {
+      type: Date,
+      default: null,
+    },
+    locationRequestReopenedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+    locationRequestReopenHistory: {
+      type: [
+        new mongoose.Schema(
+          {
+            openedAt: { type: Date, required: true },
+            openedBy: {
+              type: mongoose.Schema.Types.ObjectId,
+              ref: "User",
+              required: true,
+            },
+          },
+          { _id: false },
+        ),
+      ],
+      default: [],
+    },
     isActive: {
       type: Boolean,
       default: true,
@@ -130,10 +183,48 @@ const branchSchema = new mongoose.Schema(
 
 branchSchema.path("locationConfigured").validate({
   validator: function (configured) {
-    return !configured || Boolean(this.location?.coordinates);
+    if (!configured) return true;
+    const location =
+      this instanceof mongoose.Query ? this.get("location") : this.location;
+    return isValidGeoJSONLocation(location);
   },
   message: "A configured Branch location requires GeoJSON coordinates",
 });
+
+branchSchema.path("location").validate({
+  validator: function (location) {
+    if (this instanceof mongoose.Query) {
+      const configured = this.get("locationConfigured");
+      return configured === false || isValidGeoJSONLocation(location);
+    }
+    return !this.locationConfigured || isValidGeoJSONLocation(location);
+  },
+  message: "A configured Branch location requires GeoJSON coordinates",
+});
+
+branchSchema.pre(
+  ["findOneAndUpdate", "updateOne", "updateMany"],
+  function () {
+    const update = this.getUpdate();
+    const unset = update?.$unset;
+    const unsetsLocation =
+      unset &&
+      Object.keys(unset).some(
+        (path) => path === "location" || path.startsWith("location."),
+      );
+    if (unsetsLocation && this.get("locationConfigured") !== false) {
+      const error = new mongoose.Error.ValidationError();
+      error.addError(
+        "location",
+        new mongoose.Error.ValidatorError({
+          path: "location",
+          message: "A configured Branch location requires GeoJSON coordinates",
+        }),
+      );
+      throw error;
+    }
+  },
+);
 
 branchSchema.index(
   { branchCode: 1 },
@@ -148,6 +239,19 @@ branchSchema.index({
   branchCode: 1,
 });
 branchSchema.index({ location: "2dsphere" });
+
+branchSchema.statics.bumpLocationWorkflowRevision = async function (
+  branchId,
+  session,
+) {
+  const query = this.findOneAndUpdate(
+    { _id: branchId, isDeleted: false },
+    { $inc: { locationWorkflowRevision: 1 } },
+    { new: true },
+  );
+  if (session) query.session(session);
+  return query;
+};
 
 const Branch = mongoose.model("Branch", branchSchema);
 

@@ -19,6 +19,7 @@ import {
   canHoldATMLocationTask,
   canResumeATMLocationTask,
   createATMLocationTaskRequestPayload,
+  getLocationTaskTargetId,
   EMPLOYEE_LOCATION_TASK_STATUSES,
   getEmployeeLocationTaskGroups,
   getEmployeeLocationTaskTabCounts,
@@ -156,6 +157,11 @@ function LocationTaskCard({
   const [error, setError] = useState("");
   const [submitted, setSubmitted] = useState(false);
   const atm = typeof task.atmId === "string" ? null : task.atmId;
+  const branch =
+    typeof task.branchId === "object" && task.branchId !== null
+      ? task.branchId
+      : null;
+  const isBranchTask = (task.targetType ?? "ATM") === "BRANCH";
   const request = getTaskRequest(task);
   const displayStatus =
     submitted || request?.status === "PENDING" ? "PENDING_REVIEW" : task.status;
@@ -355,14 +361,16 @@ function LocationTaskCard({
       setSubmitted(true);
       setError("");
       toast.success(t("Location proposal submitted for admin review."));
-      const atmId =
-        typeof task.atmId === "string" ? task.atmId : task.atmId._id;
+      const targetId = getLocationTaskTargetId(task);
       const refreshResults = await Promise.allSettled([
         queryClient.invalidateQueries({
           queryKey: atmLocationTaskQueryKeys.all,
         }),
         queryClient.invalidateQueries({
-          queryKey: ["my-atm-location-requests", atmId],
+          queryKey:
+            task.targetType === "BRANCH"
+              ? ["branch-job-location-requests"]
+              : ["my-atm-location-requests", targetId],
         }),
       ]);
       if (refreshResults.some((result) => result.status === "rejected")) {
@@ -395,27 +403,57 @@ function LocationTaskCard({
                 aria-hidden="true"
               />
               <span className="break-words [overflow-wrap:anywhere]">
-                {getATMDisplayId(atm) || t("ATM unavailable")}
+                {isBranchTask
+                  ? branch?.branchCode || branch?.branchName || t("Branch unavailable")
+                  : getATMDisplayId(atm) || t("ATM unavailable")}
               </span>
             </CardTitle>
             <p className="mt-1 text-sm font-medium text-foreground break-words">
-              {atm?.locationName ?? t("ATM unavailable")}
+              {isBranchTask
+                ? branch?.branchName ?? t("Branch unavailable")
+                : atm?.locationName ?? t("ATM unavailable")}
             </p>
             {atm?.address && (
               <p className="mt-1 text-sm text-muted-foreground break-words [overflow-wrap:anywhere]">
                 {atm.address}
               </p>
             )}
-            {(atm?.districtId?.districtName || atm?.regionId?.name) && (
+            {((isBranchTask
+              ? branch?.districtId && typeof branch.districtId !== "string"
+                ? branch.districtId.districtName
+                : undefined
+              : atm?.districtId?.districtName) ||
+              (isBranchTask
+                ? branch?.regionId && typeof branch.regionId !== "string"
+                  ? branch.regionId.name
+                  : undefined
+                : atm?.regionId?.name)) && (
               <p className="mt-1 break-words text-sm text-muted-foreground">
-                {[atm.districtId?.districtName, atm.regionId?.name]
+                {[
+                  isBranchTask
+                    ? branch?.districtId && typeof branch.districtId !== "string"
+                      ? branch.districtId.districtName
+                      : undefined
+                    : atm?.districtId?.districtName,
+                  isBranchTask
+                    ? branch?.regionId && typeof branch.regionId !== "string"
+                      ? branch.regionId.name
+                      : undefined
+                    : atm?.regionId?.name,
+                ]
                   .filter(Boolean)
                   .join(" · ")}
               </p>
             )}
-            {atm?.bankId?.bankName && (
+            {((isBranchTask &&
+              branch?.bankId &&
+              typeof branch.bankId !== "string" &&
+              branch.bankId.bankName) ||
+              (!isBranchTask && atm?.bankId?.bankName)) && (
               <p className="mt-1 break-words text-sm text-muted-foreground">
-                {atm.bankId.bankName}
+                {isBranchTask && branch?.bankId && typeof branch.bankId !== "string"
+                  ? branch.bankId.bankName
+                  : atm?.bankId?.bankName}
               </p>
             )}
           </div>
@@ -446,7 +484,11 @@ function LocationTaskCard({
         {task.status === "ASSIGNED" && (
           <div className="space-y-3">
             <p className="text-sm text-muted-foreground">
-              {t("Submit a proposal only after visiting this ATM.")}
+              {t(
+                isBranchTask
+                  ? "Submit a proposal only after visiting this Branch."
+                  : "Submit a proposal only after visiting this ATM.",
+              )}
             </p>
             <Button
               type="button"
@@ -467,7 +509,11 @@ function LocationTaskCard({
               <div className="min-w-0">
                 <h3 className="font-semibold">{t("Location proposal")}</h3>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  {t("Submit a proposal only after visiting this ATM.")}
+                  {t(
+                    isBranchTask
+                      ? "Submit a proposal only after visiting this Branch."
+                      : "Submit a proposal only after visiting this ATM.",
+                  )}
                 </p>
               </div>
               {!workflowExpanded && (
@@ -863,7 +909,7 @@ export default function EmployeeLocationTasksPage() {
         </h1>
         <p className="mt-1 text-sm leading-6 text-muted-foreground">
           {t(
-            "Assigned ATM location collection and correction tasks will appear here.",
+            "Assigned ATM and Branch location collection and correction tasks will appear here.",
           )}
         </p>
       </header>

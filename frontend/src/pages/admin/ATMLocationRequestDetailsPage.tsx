@@ -20,6 +20,7 @@ import {
   useRejectATMLocationRequest,
 } from "@/features/atms/hooks/useATMLocationRequests";
 import { useATM } from "@/features/atms/hooks/useATM";
+import { useBranch } from "@/features/branches/hooks/useBranches";
 import {
   buildATMLocationMapUrl,
   canDecideATMLocationRequest,
@@ -71,18 +72,33 @@ function Detail({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function LocationRequestDetails({ request }: { request: ATMLocationRequest }) {
+  const isBranchRequest =
+    request.targetType === "BRANCH" ||
+    (!request.targetType && Boolean(request.branchId));
   const atmId =
     typeof request.atmId === "object" && request.atmId !== null
       ? request.atmId._id ?? ""
       : typeof request.atmId === "string"
         ? request.atmId
         : "";
+  const branchId =
+    typeof request.branchId === "object" && request.branchId !== null
+      ? request.branchId._id ?? ""
+      : typeof request.branchId === "string"
+        ? request.branchId
+        : "";
   const atmQuery = useATM(atmId, Boolean(atmId));
+  const branchQuery = useBranch(branchId);
   const atm =
     typeof request.atmId === "object" && request.atmId !== null
       ? request.atmId
       : null;
+  const branch =
+    typeof request.branchId === "object" && request.branchId !== null
+      ? request.branchId
+      : null;
   const currentATM = atmQuery.data;
+  const currentBranch = branchQuery.data ?? branch;
   const snapshot = request.officialLocationSnapshot;
   const snapshotCoordinates =
     snapshot.coordinates?.length === 2 &&
@@ -92,7 +108,9 @@ function LocationRequestDetails({ request }: { request: ATMLocationRequest }) {
     )
       ? { latitude: snapshot.coordinates[1], longitude: snapshot.coordinates[0] }
       : null;
-  const currentCoordinates = currentATM?.location?.coordinates;
+  const currentCoordinates = isBranchRequest
+    ? currentBranch?.location?.coordinates
+    : currentATM?.location?.coordinates;
   const validCurrentCoordinates =
     currentCoordinates?.length === 2 &&
     isValidATMLocationCoordinatePair(
@@ -125,15 +143,43 @@ function LocationRequestDetails({ request }: { request: ATMLocationRequest }) {
       <Card>
         <CardHeader>
           <CardTitle className="flex flex-wrap items-center gap-2">
-            {getATMDisplayId(currentATM ?? atm) || "ATM reference unavailable"}
+            {isBranchRequest
+              ? currentBranch?.branchCode || branch?.branchCode || "Branch reference unavailable"
+              : getATMDisplayId(currentATM ?? atm) || "ATM reference unavailable"}
+            <Badge variant="outline">{isBranchRequest ? "Branch" : "ATM"}</Badge>
             <Badge variant={request.status === "REJECTED" ? "destructive" : request.status === "APPROVED" ? "default" : "secondary"}>
               {formatATMLocationRequestStatus(request.status)}
             </Badge>
           </CardTitle>
           <p className="text-sm text-muted-foreground">
-            {currentATM?.locationName || atm?.locationName || atm?.address || "ATM details unavailable"}
+            {isBranchRequest
+              ? currentBranch?.branchName || branch?.branchName || branch?.address || "Branch details unavailable"
+              : currentATM?.locationName || atm?.locationName || atm?.address || "ATM details unavailable"}
           </p>
-          {(currentATM?.districtId?.districtName || currentATM?.regionId?.name) && (
+          {isBranchRequest ? (
+            <p className="text-sm text-muted-foreground">
+              {[
+                typeof currentBranch?.bankId === "object" && currentBranch.bankId
+                  ? currentBranch.bankId.bankName
+                  : typeof branch?.bankId === "object" && branch.bankId
+                    ? branch.bankId.bankName
+                    : undefined,
+                currentBranch?.city || branch?.city,
+                typeof currentBranch?.districtId === "object"
+                  ? currentBranch.districtId?.districtName
+                  : typeof branch?.districtId === "object"
+                    ? branch.districtId?.districtName
+                    : undefined,
+                typeof currentBranch?.regionId === "object"
+                  ? currentBranch.regionId?.name
+                  : typeof branch?.regionId === "object"
+                    ? branch.regionId?.name
+                    : undefined,
+              ]
+                .filter(Boolean)
+                .join(" · ") || "Geography details unavailable"}
+            </p>
+          ) : (currentATM?.districtId?.districtName || currentATM?.regionId?.name) && (
             <p className="text-sm text-muted-foreground">
               {[currentATM.districtId?.districtName, currentATM.regionId?.name]
                 .filter(Boolean)
@@ -143,7 +189,30 @@ function LocationRequestDetails({ request }: { request: ATMLocationRequest }) {
         </CardHeader>
         <CardContent>
           <dl className="grid gap-x-8 sm:grid-cols-2">
-            <Detail label="Request type">
+            {isBranchRequest && (
+              <>
+                <Detail label="Branch address">
+                  {currentBranch?.address || branch?.address || "Not available"}
+                </Detail>
+                <Detail label="Geography">
+                  {[
+                    typeof currentBranch?.districtId === "object"
+                      ? currentBranch.districtId?.districtName
+                      : typeof branch?.districtId === "object"
+                        ? branch.districtId?.districtName
+                        : undefined,
+                    typeof currentBranch?.regionId === "object"
+                      ? currentBranch.regionId?.name
+                      : typeof branch?.regionId === "object"
+                        ? branch.regionId?.name
+                        : undefined,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ") || "Unmapped"}
+                </Detail>
+              </>
+            )}
+            <Detail label={isBranchRequest ? "Branch request type" : "ATM request type"}>
               {request.requestType === "LOCATION_CHANGE"
                 ? "Change existing location"
                 : "Initial configuration"}
@@ -220,7 +289,13 @@ function LocationRequestDetails({ request }: { request: ATMLocationRequest }) {
               )}
             </Detail>
             <Detail label="Current official location">
-              {atmQuery.isLoading
+              {isBranchRequest
+                ? branchQuery.isLoading
+                  ? "Loading current Branch location..."
+                  : validCurrentCoordinates
+                    ? `${validCurrentCoordinates.latitude}, ${validCurrentCoordinates.longitude} (latitude, longitude)`
+                    : "No current official coordinates"
+                : atmQuery.isLoading
                 ? "Loading current ATM location..."
                 : validCurrentCoordinates
                   ? `${validCurrentCoordinates.latitude}, ${validCurrentCoordinates.longitude} (latitude, longitude)`
@@ -239,8 +314,16 @@ function LocationRequestDetails({ request }: { request: ATMLocationRequest }) {
                 {(request.proposedLongitude - snapshotCoordinates.longitude).toFixed(6)}°
               </Detail>
             )}
-            <Detail label="Current ATM location configured">
-              {currentATM
+            <Detail label={`Current ${isBranchRequest ? "Branch" : "ATM"} location configured`}>
+              {isBranchRequest
+                ? currentBranch
+                  ? currentBranch.locationConfigured
+                    ? "Yes"
+                    : "No"
+                  : branchQuery.isError
+                    ? "Could not load current Branch data"
+                    : "Not available"
+                : currentATM
                 ? currentATM.locationConfigured
                   ? "Yes"
                   : "No"
@@ -256,6 +339,11 @@ function LocationRequestDetails({ request }: { request: ATMLocationRequest }) {
             </Detail>
             <Detail label="Reviewed by">{personName(request.reviewedBy)}</Detail>
             <Detail label="Decision time">{formatDate(request.reviewedAt)}</Detail>
+            {request.jobId && typeof request.jobId === "object" && (
+              <Detail label="Related Job">
+                {request.jobId.jobId || request.jobId.title || "Job details unavailable"}
+              </Detail>
+            )}
             {request.amcId && (
               <Detail label="Related AMC reference">{request.amcId}</Detail>
             )}
@@ -295,12 +383,15 @@ export default function ATMLocationRequestDetailsPage() {
   const decisionInFlight = useRef(false);
   const busy = approveMutation.isPending || rejectMutation.isPending;
   const request = updatedRequest ?? requestQuery.data;
+  const isBranchRequest =
+    request?.targetType === "BRANCH" ||
+    (!request?.targetType && Boolean(request?.branchId));
 
   if (!canReviewATMLocationRequests(user?.userType)) {
     return (
       <main className="p-4 sm:p-6">
         <p className="rounded-lg border border-destructive/30 bg-destructive/5 p-5 text-destructive" role="alert">
-          You do not have permission to review ATM location requests.
+          You do not have permission to review location requests.
         </p>
       </main>
     );
@@ -374,6 +465,7 @@ export default function ATMLocationRequestDetailsPage() {
               ...request,
               ...result,
               atmId: request.atmId,
+              branchId: request.branchId,
               requestedBy: request.requestedBy,
               requesterEmployeeId: request.requesterEmployeeId,
             }
@@ -381,11 +473,16 @@ export default function ATMLocationRequestDetailsPage() {
           ...request,
           ...result,
           atmId: request.atmId,
+          branchId: request.branchId,
           requestedBy: request.requestedBy,
           requesterEmployeeId: request.requesterEmployeeId,
             },
       );
-      setNotice("Location request approved. The official ATM location was updated.");
+      if (isBranchRequest) {
+        setNotice("Location request approved. The official Branch location was updated.");
+      } else {
+        setNotice("Location request approved. The official ATM location was updated.");
+      }
       return true;
     } catch (actionError) {
       setError(getATMLocationRequestErrorMessage(actionError));
@@ -420,6 +517,7 @@ export default function ATMLocationRequestDetailsPage() {
               ...request,
               ...result,
               atmId: request.atmId,
+              branchId: request.branchId,
               requestedBy: request.requestedBy,
               requesterEmployeeId: request.requesterEmployeeId,
             }
@@ -427,6 +525,7 @@ export default function ATMLocationRequestDetailsPage() {
           ...request,
           ...result,
           atmId: request.atmId,
+          branchId: request.branchId,
           requestedBy: request.requestedBy,
           requesterEmployeeId: request.requesterEmployeeId,
             },
@@ -449,11 +548,6 @@ export default function ATMLocationRequestDetailsPage() {
 
   const requestRejectionConfirmation = () => {
     if (busy || !canDecideATMLocationRequest(request.status)) return;
-    const reasonError = validateRejectionReason(reason);
-    if (reasonError) {
-      setError(reasonError);
-      return;
-    }
     setError("");
     setConfirmationAction("reject");
   };
@@ -473,7 +567,9 @@ export default function ATMLocationRequestDetailsPage() {
       <header>
         <div className="flex items-center gap-3">
           <MapPin className="size-6 text-primary" aria-hidden="true" />
-          <h1 className="text-2xl font-bold sm:text-3xl">Review ATM location request</h1>
+          <h1 className="text-2xl font-bold sm:text-3xl">
+            Review {request.targetType === "BRANCH" || (!request.targetType && request.branchId) ? "Branch" : "ATM"} location request
+          </h1>
         </div>
       </header>
 
@@ -482,7 +578,7 @@ export default function ATMLocationRequestDetailsPage() {
           {notice}
         </p>
       )}
-      {error && (
+      {error && confirmationAction === null && (
         <p className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive" role="alert">
           {error}
         </p>
@@ -499,24 +595,9 @@ export default function ATMLocationRequestDetailsPage() {
             </p>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div>
-              <label htmlFor="location-request-rejection-reason" className="mb-1 block text-sm font-medium">
-                Rejection reason
-              </label>
-              <textarea
-                id="location-request-rejection-reason"
-                value={reason}
-                onChange={(event) => setReason(event.target.value)}
-                maxLength={1000}
-                rows={3}
-                disabled={busy}
-                placeholder="Required when rejecting"
-                className="w-full resize-y rounded-lg border border-input bg-background px-3 py-2"
-              />
-              <p className="mt-1 text-xs text-muted-foreground">
-                {reason.length}/1000 characters
-              </p>
-            </div>
+            <p className="text-sm text-muted-foreground">
+              A rejection reason is required and will be requested when you select Reject.
+            </p>
             <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
               <Button
                 type="button"
@@ -545,7 +626,10 @@ export default function ATMLocationRequestDetailsPage() {
       <Dialog
         open={confirmationAction !== null}
         onOpenChange={(open) => {
-          if (!open && !busy) setConfirmationAction(null);
+          if (!open && !busy) {
+            setConfirmationAction(null);
+            setError("");
+          }
         }}
       >
         <DialogContent>
@@ -556,12 +640,45 @@ export default function ATMLocationRequestDetailsPage() {
           </DialogTitle>
           <DialogDescription className="mt-2">
             {confirmationAction === "approve"
-              ? "Approval updates the ATM's official coordinates to the proposed location."
+              ? `Approval updates the ${request.targetType === "BRANCH" || (!request.targetType && request.branchId) ? "Branch" : "ATM"}'s official coordinates to the proposed location.`
               : "This proposal will be rejected and the reason will be recorded."}
           </DialogDescription>
           {confirmationAction === "reject" && (
-            <p className="mt-3 rounded-md bg-muted p-3 text-sm">
-              {reason.trim()}
+            <div className="mt-4">
+              <label
+                htmlFor="location-request-rejection-reason"
+                className="mb-1 block text-sm font-medium"
+              >
+                Rejection reason
+              </label>
+              <textarea
+                id="location-request-rejection-reason"
+                value={reason}
+                onChange={(event) => setReason(event.target.value)}
+                maxLength={1000}
+                rows={3}
+                disabled={busy}
+                aria-invalid={Boolean(error)}
+                aria-describedby={error ? "location-request-rejection-error" : undefined}
+                placeholder="Required when rejecting"
+                className="w-full resize-y rounded-lg border border-input bg-background px-3 py-2"
+              />
+              <p className="mt-1 text-xs text-muted-foreground">
+                {reason.length}/1000 characters
+              </p>
+            </div>
+          )}
+          {error && confirmationAction !== null && (
+            <p
+              id={
+                confirmationAction === "reject"
+                  ? "location-request-rejection-error"
+                  : undefined
+              }
+              className="mt-3 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive"
+              role="alert"
+            >
+              {error}
             </p>
           )}
           <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">

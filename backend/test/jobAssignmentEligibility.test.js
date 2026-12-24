@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import Job from "../src/modules/jobs/jobs.model.js";
 import JobHistory from "../src/modules/jobs/jobHistory.model.js";
 import ATM from "../src/modules/atms/atm.model.js";
+import Branch from "../src/modules/branches/branch.model.js";
 import Employee from "../src/modules/employees/employee.model.js";
 import User from "../src/modules/users/user.model.js";
 import RecurringMaintenancePlan from "../src/modules/jobs/recurringMaintenancePlan.model.js";
@@ -13,6 +14,7 @@ import {
 
 const jobId = "64b000000000000000000051";
 const atmId = "64b000000000000000000052";
+const branchTargetId = "64b000000000000000000058";
 const employeeId = "64b000000000000000000053";
 const employeeUserId = "64b000000000000000000054";
 const adminUserId = "64b000000000000000000055";
@@ -26,6 +28,21 @@ const makeQuery = (value) => ({
   then(resolve, reject) {
     return Promise.resolve(value).then(resolve, reject);
   },
+});
+
+const makeBranchSnapshot = (locationConfigured = true) => ({
+  branchId: branchTargetId,
+  branchCode: "BR-001",
+  branchName: "Central Branch",
+  address: "10 Main Road",
+  city: "Example City",
+  bankId: "64b000000000000000000059",
+  bankName: "Example Bank",
+  locationConfigured,
+  ...(locationConfigured
+    ? { location: { type: "Point", coordinates: [80.27, 13.08] } }
+    : {}),
+  capturedAt: new Date("2026-12-10T10:00:00.000Z"),
 });
 
 const invoke = (handler, req) =>
@@ -48,6 +65,9 @@ async function withMocks(
     status = "PENDING",
     targetType,
     branchId,
+    branchGpsConfigured = true,
+    branchLocation = [80.27, 13.08],
+    branchSnapshotConfigured = true,
     recurringMaintenance,
     recurringPlan = null,
     selectedEmployeeUserId = employeeUserId,
@@ -64,11 +84,16 @@ async function withMocks(
   } = {},
   callback,
 ) {
+  const isBranchJob = targetType === "BRANCH";
   const job = {
     _id: jobId,
-    atmId,
     ...(targetType ? { targetType } : {}),
-    ...(branchId ? { branchId } : {}),
+    ...(isBranchJob
+      ? {
+          branchId: branchId ?? branchTargetId,
+          branchSnapshot: makeBranchSnapshot(branchSnapshotConfigured),
+        }
+      : { atmId }),
     ...(recurringMaintenance ? { recurringMaintenance } : {}),
     assignedEmployeeId: null,
     assignedBy: null,
@@ -91,12 +116,21 @@ async function withMocks(
     isDeleted: false,
     assignedEmployeeId: assignedEmployeeIds,
   };
+  const branch = {
+    _id: branchTargetId,
+    locationConfigured: branchGpsConfigured,
+    location: branchGpsConfigured
+      ? { type: "Point", coordinates: branchLocation }
+      : undefined,
+  };
   const historyEntries = [];
   let atmLookupCount = 0;
+  let branchLookupCount = 0;
   const originals = [
     [Job, "findById", Job.findById],
     [JobHistory, "create", JobHistory.create],
     [ATM, "findById", ATM.findById],
+    [Branch, "findById", Branch.findById],
     [Employee, "findOne", Employee.findOne],
     [Employee, "find", Employee.find],
     [User, "find", User.find],
@@ -110,6 +144,10 @@ async function withMocks(
   ATM.findById = async (id) => {
     atmLookupCount += 1;
     return id === atmId ? atm : null;
+  };
+  Branch.findById = (id) => {
+    branchLookupCount += 1;
+    return makeQuery(id === branch._id ? branch : null);
   };
   Employee.findOne = (filter) => ({
     populate: async () =>
@@ -159,6 +197,7 @@ async function withMocks(
       historyEntries,
       call,
       getATMLookupCount: () => atmLookupCount,
+      getBranchLookupCount: () => branchLookupCount,
     });
   } finally {
     for (const [target, key, original] of originals) target[key] = original;
@@ -179,6 +218,91 @@ test("ordinary ATM assignment succeeds for an active employee not assigned to th
     assert.equal(historyEntries[0].action, "assigned");
     assert.equal(historyEntries[0].details.assignedTo, employeeUserId);
   });
+});
+
+test("Branch assignment succeeds without configured Branch GPS", async () => {
+  await withMocks(
+    {
+      targetType: "BRANCH",
+      branchGpsConfigured: false,
+      branchSnapshotConfigured: false,
+    },
+    async ({ job, historyEntries, call }) => {
+      const result = await call(assignJob);
+
+      assert.equal(result.error, undefined);
+      assert.equal(job.assignedEmployeeId, employeeUserId);
+      assert.equal(job.status, "ASSIGNED");
+      assert.equal(job.saveCalls, 1);
+      assert.equal(historyEntries.length, 1);
+      assert.equal(job.branchSnapshot.locationConfigured, false);
+      assert.equal(job.branchSnapshot.location, undefined);
+    },
+  );
+});
+
+test("Branch assignment ignores invalid or stale GPS because assignment does not require configured GPS", async () => {
+  await withMocks(
+    {
+      targetType: "BRANCH",
+      branchGpsConfigured: true,
+      branchLocation: [181, 13.08],
+    },
+    async ({ job, historyEntries, call }) => {
+      const result = await call(assignJob);
+
+      assert.equal(result.error, undefined);
+      assert.equal(job.assignedEmployeeId, employeeUserId);
+      assert.equal(job.status, "ASSIGNED");
+      assert.equal(job.saveCalls, 1);
+      assert.equal(historyEntries.length, 1);
+    },
+  );
+});
+
+test("Branch assignment allows an unconfigured snapshot after current GPS is configured", async () => {
+  await withMocks(
+    {
+      targetType: "BRANCH",
+      branchGpsConfigured: true,
+      branchSnapshotConfigured: false,
+    },
+    async ({ job, historyEntries, call, getATMLookupCount }) => {
+      const result = await call(assignJob);
+
+      assert.equal(result.error, undefined);
+      assert.equal(job.assignedEmployeeId, employeeUserId);
+      assert.equal(job.status, "ASSIGNED");
+      assert.equal(job.saveCalls, 1);
+      assert.equal(historyEntries.length, 1);
+      assert.equal(getATMLookupCount(), 0);
+      assert.equal(job.branchSnapshot.locationConfigured, false);
+      assert.equal(job.branchSnapshot.location, undefined);
+    },
+  );
+});
+
+test("Branch reassignment succeeds without configured Branch GPS", async () => {
+  await withMocks(
+    {
+      status: "IN_PROGRESS",
+      targetType: "BRANCH",
+      branchGpsConfigured: false,
+      branchSnapshotConfigured: false,
+    },
+    async ({ job, historyEntries, call }) => {
+      const previousAssignee = "64b000000000000000000057";
+      job.assignedEmployeeId = previousAssignee;
+      const result = await call(reassignJob, "IN_PROGRESS");
+
+      assert.equal(result.error, undefined);
+      assert.equal(job.assignedEmployeeId, employeeUserId);
+      assert.equal(job.status, "ASSIGNED");
+      assert.equal(job.saveCalls, 1);
+      assert.equal(job.reassignmentHistory.length, 1);
+      assert.equal(historyEntries.length, 1);
+    },
+  );
 });
 
 test("employee assigned to another ATM can be assigned to an ordinary ATM Job", async () => {

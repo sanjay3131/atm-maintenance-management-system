@@ -92,8 +92,17 @@ export const getEmployeeInitials = (employee: Employee) =>
     .join("")
     .toLocaleUpperCase() || employee.employeeCode.slice(0, 2).toLocaleUpperCase();
 
+export const getLocationTaskTargetId = (task: ATMLocationTask) => {
+  const target = task.targetType === "BRANCH" ? task.branchId : task.atmId;
+  return typeof target === "string" ? target : target?._id ?? "";
+};
+
 export const getLocationTaskATMId = (task: ATMLocationTask) =>
-  typeof task.atmId === "string" ? task.atmId : task.atmId._id;
+  task.atmId
+    ? typeof task.atmId === "string"
+      ? task.atmId
+      : task.atmId._id
+    : "";
 
 export const getLocationTaskEmployeeId = (task: ATMLocationTask) =>
   typeof task.assignedEmployeeId === "string"
@@ -264,10 +273,13 @@ export const createATMLocationTaskRequestPayload = ({
     throw new Error("GPS accuracy must be a finite value from 0 to 50 metres.");
   }
 
-  const atmId = typeof task.atmId === "string" ? task.atmId : task.atmId._id;
+  const targetType = task.targetType ?? "ATM";
+  const targetId = getLocationTaskTargetId(task);
   return {
     ...createATMLocationRequestPayload({
-      atmId,
+      ...(targetType === "BRANCH"
+        ? { targetType, branchId: targetId }
+        : { atmId: targetId }),
       latitude,
       longitude,
       inputSource,
@@ -511,6 +523,8 @@ export const shouldRefreshATMLocationTaskInventory = (error: unknown) => {
   return error.response.data.errors?.some(
     (item) =>
       item.statusCode === 409 &&
-      item.message === "ATM already has an active location task",
+      /(?:ATM|Branch) already has an active location task/.test(
+        item.message ?? "",
+      ),
   ) ?? false;
 };

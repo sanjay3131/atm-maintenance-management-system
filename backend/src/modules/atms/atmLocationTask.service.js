@@ -1,9 +1,15 @@
 import mongoose from "mongoose";
 import ApiError from "../../utils/ApiError.js";
-import ATM from "./atm.model.js";
 import ATMLocationRequest from "./atmLocationRequest.model.js";
 import ATMLocationTask from "./atmLocationTask.model.js";
 import Employee from "../employees/employee.model.js";
+import {
+  assertTargetReferences,
+  bumpLocationTargetRevision,
+  getLocationTargetFields,
+  getLocationTargetFilter,
+  loadLocationTarget,
+} from "./locationWorkflowTarget.service.js";
 
 const withTransaction = async (operation) => {
   const session = await mongoose.startSession();
@@ -45,33 +51,27 @@ const loadEligibleEmployee = async (employeeId, session) => {
   return employee;
 };
 
-const loadATM = async (atmId, session) => {
-  const atm = await sessionQuery(
-    ATM.findOne({ _id: atmId, isDeleted: false }),
-    session,
-  );
-  if (!atm) throw new ApiError(404, "ATM not found");
-  return atm;
-};
-
-const assertTaskTypeMatchesATM = (taskType, atm) => {
-  if (taskType === "INITIAL_COLLECTION" && atm.locationConfigured === true) {
+const assertTaskTypeMatchesTarget = (taskType, target, targetType) => {
+  const label = targetType === "BRANCH" ? "Branch" : "ATM";
+  if (taskType === "INITIAL_COLLECTION" && target.locationConfigured === true) {
     throw new ApiError(
       409,
-      "Initial collection tasks are only valid for ATMs without a confirmed location",
+      `Initial collection tasks are only valid for ${label}s without a confirmed location`,
     );
   }
-  if (taskType === "LOCATION_CORRECTION" && atm.locationConfigured !== true) {
+  if (taskType === "LOCATION_CORRECTION" && target.locationConfigured !== true) {
     throw new ApiError(
       409,
-      "Location correction tasks require an existing confirmed location",
+      `Location correction tasks require an existing confirmed ${label} location`,
     );
   }
 };
 
 const asTaskResult = (task) => ({
   _id: task._id,
+  targetType: task.targetType ?? "ATM",
   atmId: task.atmId,
+  branchId: task.branchId,
   assignedEmployeeId: task.assignedEmployeeId,
   taskType: task.taskType,
   status: task.status,
@@ -97,12 +97,25 @@ const validateBatch = (tasks) => {
   const seen = new Set();
   const errors = [];
   tasks.forEach((task, index) => {
-    const key = String(task.atmId).toLowerCase();
-    if (seen.has(key)) {
+    let target;
+    try {
+      target = assertTargetReferences(task);
+    } catch (error) {
       errors.push({
         index,
         atmId: task.atmId,
-        message: "An ATM may appear only once in a bulk assignment",
+        branchId: task.branchId,
+        message: error.message,
+      });
+      return;
+    }
+    const key = `${target.targetType}:${String(target.targetId).toLowerCase()}`;
+    if (seen.has(key)) {
+      errors.push({
+        index,
+        targetType: target.targetType,
+        targetId: target.targetId,
+        message: `A ${target.targetType === "BRANCH" ? "Branch" : "ATM"} may appear only once in a bulk assignment`,
       });
     }
     seen.add(key);
@@ -118,41 +131,67 @@ export const createBulkATMLocationTasks = async ({ tasks, adminId }) => {
     return await withTransaction(async (session) => {
       const errors = [];
       const validated = [];
+      const targetRefs = tasks
+        .map((taskInput) => ({
+          ...assertTargetReferences(taskInput),
+        }))
+        .sort((left, right) =>
+          `${left.targetType}:${left.targetId}`.localeCompare(
+            `${right.targetType}:${right.targetId}`,
+          ),
+        );
       const lockFailures = new Map();
-
-      const atmIds = [...new Set(tasks.map(({ atmId }) => String(atmId)))].sort();
-      for (const atmId of atmIds) {
+      for (const { targetType, targetId } of targetRefs) {
+        const key = `${targetType}:${String(targetId).toLowerCase()}`;
+        if (lockFailures.has(key)) continue;
         try {
-          const locked = await ATM.bumpLocationWorkflowRevision(atmId, session);
-          if (!locked) throw new ApiError(404, "ATM not found");
+          const locked = await bumpLocationTargetRevision(
+            targetType,
+            targetId,
+            session,
+          );
+          if (!locked) {
+            throw new ApiError(
+              404,
+              targetType === "BRANCH" ? "Branch not found" : "ATM not found",
+            );
+          }
         } catch (error) {
           if (isTransientTransactionError(error)) throw error;
-          lockFailures.set(atmId.toLowerCase(), error);
+          lockFailures.set(key, error);
         }
       }
 
       for (const [index, taskInput] of tasks.entries()) {
         try {
+          const { targetType, targetId } = assertTargetReferences(taskInput);
           const lockFailure = lockFailures.get(
-            String(taskInput.atmId).toLowerCase(),
+            `${targetType}:${String(targetId).toLowerCase()}`,
           );
           if (lockFailure) throw lockFailure;
-          const atm = await loadATM(taskInput.atmId, session);
+          const target = await loadLocationTarget(targetType, targetId, {
+            session,
+            activeBranch: targetType === "BRANCH",
+          });
           const employee = await loadEligibleEmployee(
             taskInput.employeeId,
             session,
           );
-          assertTaskTypeMatchesATM(taskInput.taskType, atm);
+          assertTaskTypeMatchesTarget(taskInput.taskType, target, targetType);
+          const targetFilter = getLocationTargetFilter(targetType, target._id);
           const existing = await sessionQuery(
-            ATMLocationTask.findOne({ atmId: atm._id, active: true }),
+            ATMLocationTask.findOne({ ...targetFilter, active: true }),
             session,
           );
           if (existing) {
-            throw new ApiError(409, "ATM already has an active location task");
+            throw new ApiError(
+              409,
+              `${targetType === "BRANCH" ? "Branch" : "ATM"} already has an active location task`,
+            );
           }
           const pendingRequest = await sessionQuery(
             ATMLocationRequest.findOne({
-              atmId: atm._id,
+              ...targetFilter,
               status: "PENDING",
               locationTaskId: null,
             }),
@@ -161,15 +200,17 @@ export const createBulkATMLocationTasks = async ({ tasks, adminId }) => {
           if (pendingRequest) {
             throw new ApiError(
               409,
-              "ATM already has a pending location request",
+              `${targetType === "BRANCH" ? "Branch" : "ATM"} already has a pending location request`,
             );
           }
-          validated.push({ taskInput, atm, employee });
+          validated.push({ taskInput, target, targetType, employee });
         } catch (error) {
           if (isTransientTransactionError(error)) throw error;
           errors.push({
             index,
+            targetType: taskInput.targetType ?? (taskInput.branchId ? "BRANCH" : "ATM"),
             atmId: taskInput.atmId,
+            branchId: taskInput.branchId,
             employeeId: taskInput.employeeId,
             statusCode: error.statusCode ?? 500,
             message: error.message,
@@ -181,11 +222,11 @@ export const createBulkATMLocationTasks = async ({ tasks, adminId }) => {
       }
 
       const created = [];
-      for (const { taskInput, atm, employee } of validated) {
+      for (const { taskInput, target, targetType, employee } of validated) {
         const [task] = await ATMLocationTask.create(
           [
             {
-              atmId: atm._id,
+              ...getLocationTargetFields(targetType, target._id),
               assignedEmployeeId: employee._id,
               taskType: taskInput.taskType,
               status: "ASSIGNED",
@@ -213,7 +254,7 @@ export const createBulkATMLocationTasks = async ({ tasks, adminId }) => {
     if (isDuplicateKeyError(error)) {
       throw new ApiError(
         409,
-        "One or more ATMs already have an active location task",
+        "One or more targets already have an active location task",
       );
     }
     throw error;
@@ -225,13 +266,21 @@ export const listATMLocationTasks = async ({
   limit,
   status,
   taskType,
+  targetType,
   atmId,
+  branchId,
   assignedEmployeeId,
 }) => {
   const filter = {
     ...(status ? { status } : {}),
     ...(taskType ? { taskType } : {}),
+    ...(targetType === "ATM"
+      ? { $or: [{ targetType: "ATM" }, { targetType: { $exists: false } }] }
+      : targetType
+        ? { targetType }
+        : {}),
     ...(atmId ? { atmId } : {}),
+    ...(branchId ? { branchId } : {}),
     ...(assignedEmployeeId ? { assignedEmployeeId } : {}),
   };
   const skip = (page - 1) * limit;
@@ -241,9 +290,13 @@ export const listATMLocationTasks = async ({
       .skip(skip)
       .limit(limit)
       .populate("atmId", "atmId clientAtmId locationName address locationConfigured location bankId districtId regionId")
+      .populate("branchId", "branchCode branchName address city locationConfigured location bankId districtId regionId geographyStatus")
       .populate("atmId.bankId", "bankName")
       .populate("atmId.districtId", "districtName")
       .populate("atmId.regionId", "name")
+      .populate("branchId.bankId", "bankName")
+      .populate("branchId.districtId", "districtName")
+      .populate("branchId.regionId", "name")
       .populate("assignedEmployeeId", "employeeCode userId")
       .populate("createdBy", "firstName lastName userType")
       .populate("locationRequestId"),
@@ -482,9 +535,15 @@ export const cancelATMLocationTask = async ({
   return asTaskResult(task);
 };
 
-export const taskRequestSubmissionFilter = ({ taskId, atmId, employeeId }) => ({
-  _id: taskId,
+export const taskRequestSubmissionFilter = ({
+  taskId,
+  targetType = "ATM",
   atmId,
+  branchId,
+  employeeId,
+}) => ({
+  _id: taskId,
+  ...(targetType === "BRANCH" ? { targetType: "BRANCH", branchId } : { atmId }),
   assignedEmployeeId: employeeId,
   active: true,
   status: "IN_PROGRESS",

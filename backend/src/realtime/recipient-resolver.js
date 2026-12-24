@@ -1,6 +1,7 @@
 import Customer from "../modules/customers/customer.model.js";
 import { isCustomerVisibleJob } from "../modules/customers/customerAccess.js";
 import ATM from "../modules/atms/atm.model.js";
+import Job from "../modules/jobs/jobs.model.js";
 import Employee from "../modules/employees/employee.model.js";
 import User from "../modules/users/user.model.js";
 
@@ -190,8 +191,21 @@ export const resolveLocationTaskRecipients = async (task) => {
 };
 
 export const resolveLocationRequestRecipients = async (request) => {
-  const relationshipIds = await employeeRelationshipUserIds([
+  const [relationshipIds, branchJobUsers] = await Promise.all([
+    employeeRelationshipUserIds([
     request.requesterEmployeeId,
+    ]),
+    request.branchId
+      ? Job.find({
+          targetType: "BRANCH",
+          branchId: request.branchId,
+          isDeleted: false,
+          status: { $in: ["ASSIGNED", "ACCEPTED", "IN_PROGRESS", "ON_HOLD"] },
+          assignedEmployeeId: { $exists: true },
+        })
+          .distinct("assignedEmployeeId")
+          .then((ids) => ids)
+      : Promise.resolve([]),
   ]);
 
   return activeUserIds([
@@ -199,6 +213,7 @@ export const resolveLocationRequestRecipients = async (request) => {
     request.requestedBy,
     request.reviewedBy,
     ...relationshipIds,
+    ...branchJobUsers,
   ]);
 };
 

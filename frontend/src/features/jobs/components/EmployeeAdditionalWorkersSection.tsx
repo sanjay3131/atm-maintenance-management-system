@@ -452,124 +452,133 @@ export default function EmployeeAdditionalWorkersSection({
           )}
 
         {formMode && (
-          <form
-            className="space-y-4 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-900/60 sm:p-4"
-            onSubmit={submitWorker}
+          <Dialog
+            open
+            onOpenChange={(open) => {
+              if (!open) closeForm();
+            }}
           >
-            <h3 className="text-sm font-semibold">
-              {formMode === "edit" ? t("Edit worker") : t("Add worker")}
-            </h3>
-            <div className="space-y-2">
-              <label
-                className="text-sm font-medium"
-                htmlFor={`additional-worker-type-${job._id}`}
-              >
-                {t("Worker type / name")}
-              </label>
-              <input
-                id={`additional-worker-type-${job._id}`}
-                value={draft.workerType}
-                maxLength={80}
-                autoComplete="off"
-                onChange={(event) => {
-                  setDraft((current) => ({
-                    ...current,
-                    workerType: event.target.value,
-                  }));
-                  setValidationError("");
-                  if (!requiresRefresh) setRequestError("");
-                }}
-                disabled={!canEdit || mutationPending}
-                aria-invalid={Boolean(validationError)}
-                className="h-11 w-full rounded-lg border border-input bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-60"
-              />
-            </div>
-            <div className="space-y-2">
-              <label
-                className="text-sm font-medium"
-                htmlFor={`additional-worker-quantity-${job._id}`}
-              >
-                {t("Quantity")}
-              </label>
-              <input
-                id={`additional-worker-quantity-${job._id}`}
-                type="number"
-                min="1"
-                step="1"
-                inputMode="numeric"
-                value={draft.quantity}
-                onChange={(event) => {
-                  setDraft((current) => ({
-                    ...current,
-                    quantity: event.target.value,
-                  }));
-                  setValidationError("");
-                  if (!requiresRefresh) setRequestError("");
-                }}
-                disabled={!canEdit || mutationPending}
-                aria-invalid={Boolean(validationError)}
-                className="h-11 w-full rounded-lg border border-input bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-60"
-              />
-            </div>
-            <div className="space-y-2">
-              <label
-                className="text-sm font-medium"
-                htmlFor={`additional-worker-notes-${job._id}`}
-              >
-                {t("Notes (optional)")}
-              </label>
-              <textarea
-                id={`additional-worker-notes-${job._id}`}
-                value={draft.notes}
-                maxLength={300}
-                rows={3}
-                onChange={(event) => {
-                  setDraft((current) => ({
-                    ...current,
-                    notes: event.target.value,
-                  }));
-                  setValidationError("");
-                  if (!requiresRefresh) setRequestError("");
-                }}
-                disabled={!canEdit || mutationPending}
-                className="min-h-20 w-full resize-y rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-60"
-              />
-            </div>
-            {validationError && (
-              <p className="text-sm text-destructive" role="alert">
-                {validationError}
-              </p>
-            )}
-            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              <Button
-                type="button"
-                variant="outline"
-                className="min-h-11"
-                onClick={closeForm}
-                disabled={mutationPending}
-              >
-                {t("Cancel")}
-              </Button>
-              <Button
-                type="submit"
-                className="min-h-11"
-                disabled={
-                  !canEdit ||
-                  !hasValidVersion ||
-                  requiresRefresh ||
-                  (formMode === "create" && workers.length >= 20) ||
-                  mutationPending
-                }
-              >
-                {mutationPending && <LoaderCircle className="animate-spin" />}
-                {mutationPending
-                  ? t("Saving...")
-                  : formMode === "edit"
-                    ? t("Update worker")
-                    : t("Add worker entry")}
-              </Button>
-            </div>
-          </form>
+            <DialogContent className="max-h-[95dvh] w-[calc(100vw-1rem)] max-w-lg overflow-y-auto">
+              <DialogTitle>
+                {formMode === "edit" ? t("Edit worker") : t("Add worker")}
+              </DialogTitle>
+              <DialogDescription className="mt-2">
+                {t("External workers who accompanied you on this Job.")}
+              </DialogDescription>
+              <form className="mt-4 space-y-4" onSubmit={submitWorker}>
+                <div className="space-y-2">
+                  <label
+                    className="text-sm font-medium"
+                    htmlFor={`additional-worker-type-${job._id}`}
+                  >
+                    {t("Worker type / name")}
+                  </label>
+                  <input
+                    id={`additional-worker-type-${job._id}`}
+                    value={draft.workerType}
+                    maxLength={80}
+                    autoComplete="off"
+                    onChange={(event) => {
+                      setDraft((current) => ({
+                        ...current,
+                        workerType: event.target.value,
+                      }));
+                      setValidationError("");
+                      if (!requiresRefresh) setRequestError("");
+                    }}
+                    disabled={!canEdit || mutationPending}
+                    aria-invalid={Boolean(validationError)}
+                    className="h-11 w-full rounded-lg border border-input bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-60"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <label
+                    className="text-sm font-medium"
+                    htmlFor={`additional-worker-quantity-${job._id}`}
+                  >
+                    {t("Quantity")}
+                  </label>
+                  <input
+                    id={`additional-worker-quantity-${job._id}`}
+                    type="number"
+                    min="1"
+                    step="1"
+                    inputMode="numeric"
+                    value={draft.quantity}
+                    onChange={(event) => {
+                      setDraft((current) => ({
+                        ...current,
+                        quantity: event.target.value,
+                      }));
+                      setValidationError("");
+                      if (!requiresRefresh) setRequestError("");
+                    }}
+                    disabled={!canEdit || mutationPending}
+                    aria-invalid={Boolean(validationError)}
+                    className="h-11 w-full rounded-lg border border-input bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-60"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <label
+                    className="text-sm font-medium"
+                    htmlFor={`additional-worker-notes-${job._id}`}
+                  >
+                    {t("Notes (optional)")}
+                  </label>
+                  <textarea
+                    id={`additional-worker-notes-${job._id}`}
+                    value={draft.notes}
+                    maxLength={300}
+                    rows={3}
+                    onChange={(event) => {
+                      setDraft((current) => ({
+                        ...current,
+                        notes: event.target.value,
+                      }));
+                      setValidationError("");
+                      if (!requiresRefresh) setRequestError("");
+                    }}
+                    disabled={!canEdit || mutationPending}
+                    className="min-h-20 w-full resize-y rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-60"
+                  />
+                </div>
+                {validationError && (
+                  <p className="text-sm text-destructive" role="alert">
+                    {validationError}
+                  </p>
+                )}
+                <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="min-h-11"
+                    onClick={closeForm}
+                    disabled={mutationPending}
+                  >
+                    {t("Cancel")}
+                  </Button>
+                  <Button
+                    type="submit"
+                    className="min-h-11"
+                    disabled={
+                      !canEdit ||
+                      !hasValidVersion ||
+                      requiresRefresh ||
+                      (formMode === "create" && workers.length >= 20) ||
+                      mutationPending
+                    }
+                  >
+                    {mutationPending && <LoaderCircle className="animate-spin" />}
+                    {mutationPending
+                      ? t("Saving...")
+                      : formMode === "edit"
+                        ? t("Update worker")
+                        : t("Add worker entry")}
+                  </Button>
+                </div>
+              </form>
+            </DialogContent>
+          </Dialog>
         )}
       </CardContent>
 

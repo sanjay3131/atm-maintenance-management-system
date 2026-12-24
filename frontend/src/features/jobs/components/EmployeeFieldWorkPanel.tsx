@@ -1,4 +1,4 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { isAxiosError } from "axios";
 import {
   Camera,
@@ -22,6 +22,7 @@ import {
   type ReactNode,
 } from "react";
 import { toast } from "sonner";
+import { Link } from "react-router-dom";
 import {
   Dialog,
   DialogContent,
@@ -38,6 +39,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useSubmitATMLocationRequest } from "@/features/atms/hooks/useATMLocationRequests";
+import { getATMLocationRequests } from "@/features/atms/services/atm-location-requests.service";
 import {
   canSubmitEmployeeATMLocationRequest,
   isAcceptableATMLocationRequestAccuracy,
@@ -63,7 +65,10 @@ import {
   EMPLOYEE_REQUIRED_PHOTOS_PER_TYPE,
   getEmployeeGpsWorkflowStatus,
 } from "../utils/employeeJobDetails.utils";
-import { getEmployeeJobTargetDetails } from "../utils/employeeJobTarget.utils";
+import {
+  getEmployeeJobGpsTarget,
+  getEmployeeJobTargetDetails,
+} from "../utils/employeeJobTarget.utils";
 import {
   employeeErrorMessage,
   employeeLanguageClasses,
@@ -165,6 +170,21 @@ function getGeolocationError(
   return t("Could not get your location. Please retry.");
 }
 
+function getOutsideRadiusMessage(
+  distance: number,
+  targetType: "ATM" | "BRANCH",
+  t: ReturnType<typeof useEmployeeLanguage>["t"],
+) {
+  return t(
+    targetType === "BRANCH"
+      ? "You are {distance} meters away from the Branch. Must be within 20 meters."
+      : "You are {distance} meters away from the ATM. Must be within 20 meters.",
+    { distance },
+  );
+}
+
+class CompletionGpsVerificationError extends Error {}
+
 function calculateDistanceMeters(
   latitude: number,
   longitude: number,
@@ -235,7 +255,7 @@ function BeforePhotoSlot({
 
   return (
     <li
-      className={`@container min-w-0 list-none overflow-hidden rounded-xl border bg-card ${
+      className={`@container min-w-0 list-none overflow-hidden rounded-2xl border bg-card ${
         photo
           ? "border-emerald-600/30"
           : pendingPhoto
@@ -275,8 +295,8 @@ function BeforePhotoSlot({
           className="aspect-[4/3] w-full bg-muted object-cover"
         />
       ) : (
-        <div className="flex aspect-[4/3] flex-col items-center justify-center gap-2 bg-muted/40 px-3 text-center text-sm text-muted-foreground">
-          <ImagePlus className="size-6" aria-hidden="true" />
+        <div className="flex aspect-[4/3] flex-col items-center justify-center gap-2 bg-blue-50 px-3 text-center text-sm text-slate-600 dark:bg-slate-900 dark:text-slate-300">
+          <ImagePlus className="size-6 text-blue-600 dark:text-blue-300" aria-hidden="true" />
           <span>{t("Add a before-work photo")}</span>
         </div>
       )}
@@ -385,7 +405,7 @@ function AfterPhotoSlot({
 
   return (
     <li
-      className={`@container min-w-0 list-none overflow-hidden rounded-xl border bg-card ${
+      className={`@container min-w-0 list-none overflow-hidden rounded-2xl border bg-card ${
         photo
           ? "border-emerald-600/30"
           : pendingPhoto
@@ -422,8 +442,8 @@ function AfterPhotoSlot({
           className="aspect-[4/3] w-full bg-muted object-cover"
         />
       ) : (
-        <div className="flex aspect-[4/3] flex-col items-center justify-center gap-2 bg-muted/40 px-3 text-center text-sm text-muted-foreground">
-          <ImagePlus className="size-6" aria-hidden="true" />
+        <div className="flex aspect-[4/3] flex-col items-center justify-center gap-2 bg-blue-50 px-3 text-center text-sm text-slate-600 dark:bg-slate-900 dark:text-slate-300">
+          <ImagePlus className="size-6 text-blue-600 dark:text-blue-300" aria-hidden="true" />
           <span>{t("Add an after-work photo")}</span>
         </div>
       )}
@@ -540,8 +560,10 @@ function EmployeeFieldWorkPanelForJob({
   const { t, language } = useEmployeeLanguage();
   const queryClient = useQueryClient();
   const [gps, setGps] = useState<GpsPosition | null>(null);
+  const [gpsVerifiedForWorkflow, setGpsVerifiedForWorkflow] = useState(false);
   const [, setGpsFreshnessTick] = useState(0);
   const [gpsError, setGpsError] = useState("");
+  const [branchTaskConflict, setBranchTaskConflict] = useState(false);
   const [isLocating, setIsLocating] = useState(false);
   const [selectedPhotos, setSelectedPhotos] =
     useState<PhotoSelection>(EMPTY_SELECTION);
@@ -569,6 +591,10 @@ function EmployeeFieldWorkPanelForJob({
   const preparationAbortRef = useRef<AbortController | null>(null);
   const isMountedRef = useRef(true);
   const [isCompleteDialogOpen, setIsCompleteDialogOpen] = useState(false);
+  const [isVerifyingCompletionGps, setIsVerifyingCompletionGps] =
+    useState(false);
+  const [completionGpsError, setCompletionGpsError] = useState("");
+  const completionLockRef = useRef(false);
   const [actualCleanerType, setActualCleanerType] = useState<
     ActualCleanerType | ""
   >("");
@@ -595,6 +621,8 @@ function EmployeeFieldWorkPanelForJob({
   const completeMutation = useCompleteJob();
   const materialUsageQuery = useJobMaterialUsage(job._id);
   const locationRequestMutation = useSubmitATMLocationRequest();
+  const [branchSubmissionConfirmed, setBranchSubmissionConfirmed] =
+    useState(false);
   const finalizationCoordinatorRef = useRef(
     createFinalizationRetryCoordinator(),
   );
@@ -621,9 +649,13 @@ function EmployeeFieldWorkPanelForJob({
     if (gpsCaptureJobIdRef.current === job._id) return;
     gpsCaptureJobIdRef.current = job._id;
     setGps(null);
+    setGpsVerifiedForWorkflow(false);
     setGpsError("");
     setIsLocating(false);
     setIsCompleteDialogOpen(false);
+    setIsVerifyingCompletionGps(false);
+    setCompletionGpsError("");
+    completionLockRef.current = false;
     setActualCleanerType("");
     setOutsourcedCleanerName("");
     setCleanerValidationError(null);
@@ -741,13 +773,34 @@ function EmployeeFieldWorkPanelForJob({
 
   const atm = typeof job.atmId === "object" && job.atmId ? job.atmId : null;
   const targetDetails = getEmployeeJobTargetDetails(job);
+  const gpsTargetResolution = getEmployeeJobGpsTarget(job);
+  const gpsTarget = gpsTargetResolution.target;
   const isBranchJob = targetDetails.type === "BRANCH";
+  const branchId =
+    typeof job.branchId === "string" ? job.branchId : job.branchId?._id;
+  const branchJobRequestsQuery = useQuery({
+    queryKey: ["branch-job-location-requests", job._id],
+    queryFn: () =>
+      getATMLocationRequests({
+        targetType: "BRANCH",
+        jobId: job._id,
+        page: 1,
+        limit: 20,
+      }),
+    enabled: isBranchJob && gpsTargetResolution.locationUnconfigured === true,
+    refetchOnWindowFocus: true,
+  });
+  const latestBranchJobRequest =
+    branchJobRequestsQuery.data?.requests[0] ?? null;
+  const branchRequestPending = latestBranchJobRequest?.status === "PENDING";
+  const branchRequestRejected = latestBranchJobRequest?.status === "REJECTED";
+  const targetAtm = isBranchJob ? null : atm;
   const complaint =
     typeof job.complaintId === "object" && job.complaintId
       ? job.complaintId
       : null;
-  const targetLocationDetails = atm
-    ? [atm.locationName, atm.bank, atm.address]
+  const targetLocationDetails = targetAtm
+    ? [targetAtm.locationName, targetAtm.bank, targetAtm.address]
     : [
         targetDetails.identity,
         targetDetails.bankName,
@@ -758,13 +811,6 @@ function EmployeeFieldWorkPanelForJob({
     job.recurringMaintenance?.source === "RECURRING" &&
     (job.recurringMaintenance.maintenanceType === "DAILY_CLEANING" ||
       job.recurringMaintenance.maintenanceType === "WEEKLY_MOPPING");
-  const coordinates = atm?.location?.coordinates;
-  const hasAtmCoordinates = Boolean(
-    atm?.locationConfigured &&
-    coordinates?.length === 2 &&
-    Number.isFinite(coordinates[0]) &&
-    Number.isFinite(coordinates[1]),
-  );
   const persistedCounts: PhotoCounts = {
     before: getValidPhotoCount(job.beforePhotos, "before"),
     after: getValidPhotoCount(job.afterPhotos, "after"),
@@ -781,33 +827,21 @@ function EmployeeFieldWorkPanelForJob({
   );
   const recordedMaterials = materialUsageQuery.data ?? [];
   const recordedAdditionalWorkers = job.additionalWorkers ?? [];
-  const atmLatitude = coordinates?.[1];
-  const atmLongitude = coordinates?.[0];
   const distance =
-    gps &&
-    hasAtmCoordinates &&
-    atmLatitude !== undefined &&
-    atmLongitude !== undefined
+    gps && gpsTarget
       ? calculateDistanceMeters(
           gps.latitude,
           gps.longitude,
-          atmLatitude,
-          atmLongitude,
+          gpsTarget.latitude,
+          gpsTarget.longitude,
         )
       : null;
   const withinRadius = distance !== null && distance <= 20;
   const canComplete = Boolean(
-    gps &&
-    gpsFreshness === "fresh" &&
-    isGpsCaptureFresh(gps.capturedAtMs) &&
-    hasAtmCoordinates &&
-    withinRadius &&
-    evidenceComplete &&
-    !isUploading,
+    evidenceComplete && !isUploading,
   );
   const gpsStepStatus = getEmployeeGpsWorkflowStatus({
-    isBranchJob,
-    hasAtmCoordinates,
+    hasTargetCoordinates: Boolean(gpsTarget),
     hasCapture: Boolean(gps),
     isFresh:
       gps !== null &&
@@ -815,7 +849,8 @@ function EmployeeFieldWorkPanelForJob({
       isGpsCaptureFresh(gps.capturedAtMs),
     distance,
     isLocating,
-    hasError: Boolean(gpsError),
+    hasError: Boolean(gpsError || gpsTargetResolution.error),
+    isVerified: gpsVerifiedForWorkflow,
   });
   const gpsReady = gpsStepStatus === "completed";
   const cleaningDetailsMissing =
@@ -848,21 +883,13 @@ function EmployeeFieldWorkPanelForJob({
     { id: "gps", label: "GPS Verification", status: gpsStepStatus },
     {
       id: "before",
-      label: "Before Photos",
+      label: "Before Maintenance Photos",
       status: getPhotoStepStatus("before"),
     },
     { id: "work", label: "Maintenance Work", status: "in-progress" },
     {
-      id: "materials-workers",
-      label: "Materials & Additional Workers",
-      status:
-        recordedMaterials.length > 0 || recordedAdditionalWorkers.length > 0
-          ? "completed"
-          : "not-started",
-    },
-    {
       id: "after",
-      label: "After Photos",
+      label: "After Maintenance Photos",
       status: getPhotoStepStatus("after"),
     },
     {
@@ -876,6 +903,20 @@ function EmployeeFieldWorkPanelForJob({
   ];
   const navigationLocked =
     isUploading || isPreparing || finalizingIntentId !== null;
+  const completionActionDisabled =
+    navigationLocked ||
+    !evidenceComplete ||
+    isUploading ||
+    pendingIntentRecords.length > 0;
+  const completionDisabledMessage = isUploading
+    ? "Photo upload is in progress."
+    : isPreparing || finalizingIntentId !== null
+      ? "Wait for photo processing to finish before completing this job."
+    : pendingIntentRecords.length > 0
+      ? "Some uploaded photos are awaiting finalization."
+      : !evidenceComplete
+        ? "Save all three Before and After photos before completing this job."
+        : undefined;
 
   const replaceSelection = (
     photoType: JobPhotoType,
@@ -1059,6 +1100,22 @@ function EmployeeFieldWorkPanelForJob({
   const acquireLocation = () => {
     setGpsError("");
     setGps(null);
+    setGpsVerifiedForWorkflow(false);
+    setBranchSubmissionConfirmed(false);
+    setBranchTaskConflict(false);
+    if (
+      isBranchJob &&
+      !gpsTarget &&
+      gpsTargetResolution.locationUnconfigured !== true
+    ) {
+      setGpsError(
+        t(
+          gpsTargetResolution.error ??
+            "Branch location could not be verified. Verify the linked Branch in Branch Master.",
+        ),
+      );
+      return;
+    }
     if (!navigator.geolocation) {
       setGpsError(t("This browser does not support location services."));
       return;
@@ -1066,24 +1123,96 @@ function EmployeeFieldWorkPanelForJob({
 
     setIsLocating(true);
     const captureJobId = job._id;
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        if (gpsCaptureJobIdRef.current !== captureJobId) return;
-        setGps({
+    const finishCapture = (position: GeolocationPosition) => {
+      if (
+        !isMountedRef.current ||
+        gpsCaptureJobIdRef.current !== captureJobId
+      ) {
+        return;
+      }
+      const capturedGps: GpsPosition = {
           latitude: position.coords.latitude,
           longitude: position.coords.longitude,
           accuracy: position.coords.accuracy,
           capturedAtMs: position.timestamp,
-        });
+      };
+      setGps(capturedGps);
+      if (
+        !Number.isFinite(capturedGps.latitude) ||
+        capturedGps.latitude < -90 ||
+        capturedGps.latitude > 90 ||
+        !Number.isFinite(capturedGps.longitude) ||
+        capturedGps.longitude < -180 ||
+        capturedGps.longitude > 180 ||
+        !Number.isFinite(capturedGps.accuracy) ||
+        capturedGps.accuracy < 0
+      ) {
+        setGpsError(t("GPS coordinates could not be verified. Please retry."));
         setIsLocating(false);
-      },
-      (error) => {
-        if (gpsCaptureJobIdRef.current !== captureJobId) return;
-        setGpsError(getGeolocationError(error, t));
+        return;
+      }
+
+      const freshness = getGpsCaptureFreshness(capturedGps.capturedAtMs);
+      if (freshness !== "fresh") {
+        setGpsError(
+          t(
+            freshness === "stale"
+              ? "GPS location is older than 2 minutes. Capture GPS again before completing the job."
+              : "GPS capture timestamp is invalid. Capture GPS again before completing the job.",
+          ),
+        );
         setIsLocating(false);
-      },
-      { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 },
-    );
+        return;
+      }
+
+      if (!gpsTarget) {
+        setIsLocating(false);
+        return;
+      }
+
+      const capturedDistance = calculateDistanceMeters(
+        capturedGps.latitude,
+        capturedGps.longitude,
+        gpsTarget.latitude,
+        gpsTarget.longitude,
+      );
+      if (capturedDistance > 20) {
+        setGpsError(
+          getOutsideRadiusMessage(capturedDistance, gpsTarget.targetType, t),
+        );
+        setIsLocating(false);
+        return;
+      }
+
+      setGpsVerifiedForWorkflow(true);
+      setIsLocating(false);
+      toast.success(t("Location verified successfully."));
+    };
+
+    try {
+      navigator.geolocation.getCurrentPosition(
+        finishCapture,
+        (error) => {
+          if (
+            !isMountedRef.current ||
+            gpsCaptureJobIdRef.current !== captureJobId
+          ) {
+            return;
+          }
+          setGpsError(getGeolocationError(error, t));
+          setIsLocating(false);
+        },
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 },
+      );
+    } catch {
+      if (
+        isMountedRef.current &&
+        gpsCaptureJobIdRef.current === captureJobId
+      ) {
+        setGpsError(t("Could not get your location. Please retry."));
+        setIsLocating(false);
+      }
+    }
   };
 
   const submitCurrentLocationForReview = () => {
@@ -1126,6 +1255,74 @@ function EmployeeFieldWorkPanelForJob({
         }
         toast.error(getApiErrorMessage(error, t, language));
       });
+  };
+
+  const submitBranchJobLocationForReview = async () => {
+    if (
+      !branchId ||
+      !isBranchJob ||
+      gpsTargetResolution.locationUnconfigured !== true ||
+      !gps ||
+      !branchSubmissionConfirmed ||
+      branchRequestPending ||
+      locationRequestMutation.isPending
+    ) {
+      return;
+    }
+    if (!isAcceptableATMLocationRequestAccuracy(gps.accuracy)) {
+      setGpsError(
+        t(
+          "GPS accuracy must be 50 meters or better. Retry GPS capture in a clearer area before submitting the location request.",
+        ),
+      );
+      return;
+    }
+    if (
+      !isGpsCaptureFresh(gps.capturedAtMs) ||
+      !Number.isFinite(gps.latitude) ||
+      gps.latitude < -90 ||
+      gps.latitude > 90 ||
+      !Number.isFinite(gps.longitude) ||
+      gps.longitude < -180 ||
+      gps.longitude > 180
+    ) {
+      setGpsError(t("Capture a fresh, valid GPS location before submitting."));
+      return;
+    }
+    setGpsError("");
+    setBranchTaskConflict(false);
+    try {
+      await locationRequestMutation.mutateAsync({
+        targetType: "BRANCH",
+        branchId,
+        jobId: job._id,
+        latitude: gps.latitude,
+        longitude: gps.longitude,
+        accuracy: gps.accuracy,
+        capturedAt: new Date(gps.capturedAtMs).toISOString(),
+        inputSource: "GPS",
+      });
+      setBranchSubmissionConfirmed(false);
+      await queryClient.invalidateQueries({
+        queryKey: ["branch-job-location-requests", job._id],
+      });
+      toast.success(t("Branch location request submitted for Admin approval."));
+    } catch (error) {
+      const message = isAxiosError<{ message?: string }>(error)
+        ? error.response?.data?.message
+        : undefined;
+      if (message === "Continue this proposal through your active Location Task") {
+        setBranchTaskConflict(true);
+        setGpsError(
+          t("Continue through your assigned Location Task in Location Tasks."),
+        );
+      } else if (message === "A Location Task is already active for this Branch") {
+        setBranchTaskConflict(false);
+        setGpsError(t("A Location Task is already active for this Branch."));
+      } else {
+        setGpsError(getApiErrorMessage(error, t, language));
+      }
+    }
   };
 
   const uploadSelectedPhotos = async (type: JobPhotoType) => {
@@ -1300,12 +1497,13 @@ function EmployeeFieldWorkPanelForJob({
     }
   };
 
-  const completeJob = () => {
+  const completeJob = async () => {
     if (
-      !gps ||
-      !isGpsCaptureFresh(gps.capturedAtMs) ||
-      !canComplete ||
-      completeMutation.isPending
+      completionLockRef.current ||
+      completeMutation.isPending ||
+      !evidenceComplete ||
+      isUploading ||
+      pendingIntentRecords.length > 0
     ) {
       return;
     }
@@ -1334,27 +1532,152 @@ function EmployeeFieldWorkPanelForJob({
               outsourcedCleanerName: outsourcedCleanerName.trim(),
             }
           : {};
-    completeMutation.mutate(
-      {
-        jobId: job._id,
+    const captureJobId = job._id;
+    if (!gpsTarget) {
+      const message = t(
+        gpsTargetResolution.error ??
+          (isBranchJob
+            ? "Branch location could not be verified. Verify the linked Branch in Branch Master."
+            : "ATM location is not configured. Contact an administrator before completing this job."),
+      );
+      setCompletionGpsError(message);
+      setIsCompleteDialogOpen(false);
+      toast.error(message);
+      return;
+    }
+    if (!navigator.geolocation) {
+      const message = t("This browser does not support location services.");
+      setCompletionGpsError(message);
+      setIsCompleteDialogOpen(false);
+      toast.error(message);
+      return;
+    }
+
+    completionLockRef.current = true;
+    setIsVerifyingCompletionGps(true);
+    setCompletionGpsError("");
+    setGps(null);
+
+    try {
+      const position = await new Promise<GeolocationPosition>(
+        (resolve, reject) => {
+          try {
+            navigator.geolocation.getCurrentPosition(
+              resolve,
+              (error) =>
+                reject(
+                  new CompletionGpsVerificationError(
+                    getGeolocationError(error, t),
+                  ),
+                ),
+              { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 },
+            );
+          } catch {
+            reject(
+              new CompletionGpsVerificationError(
+                t("Could not get your location. Please retry."),
+              ),
+            );
+          }
+        },
+      );
+      if (
+        !isMountedRef.current ||
+        gpsCaptureJobIdRef.current !== captureJobId
+      ) {
+        return;
+      }
+
+      const freshGps: GpsPosition = {
+        latitude: position.coords.latitude,
+        longitude: position.coords.longitude,
+        accuracy: position.coords.accuracy,
+        capturedAtMs: position.timestamp,
+      };
+      if (
+        !Number.isFinite(freshGps.latitude) ||
+        freshGps.latitude < -90 ||
+        freshGps.latitude > 90 ||
+        !Number.isFinite(freshGps.longitude) ||
+        freshGps.longitude < -180 ||
+        freshGps.longitude > 180 ||
+        !Number.isFinite(freshGps.accuracy) ||
+        freshGps.accuracy < 0
+      ) {
+        throw new CompletionGpsVerificationError(
+          t("GPS coordinates could not be verified. Please retry."),
+        );
+      }
+      const freshness = getGpsCaptureFreshness(freshGps.capturedAtMs);
+      if (freshness !== "fresh") {
+        throw new CompletionGpsVerificationError(
+          t(
+            freshness === "stale"
+              ? "GPS location is older than 2 minutes. Capture GPS again before completing the job."
+              : "GPS capture timestamp is invalid. Capture GPS again before completing the job.",
+          ),
+        );
+      }
+      const distanceFromTarget = calculateDistanceMeters(
+        freshGps.latitude,
+        freshGps.longitude,
+        gpsTarget.latitude,
+        gpsTarget.longitude,
+      );
+      if (distanceFromTarget > 20) {
+        throw new CompletionGpsVerificationError(
+          getOutsideRadiusMessage(
+            distanceFromTarget,
+            gpsTarget.targetType,
+            t,
+          ),
+        );
+      }
+
+      setGps(freshGps);
+      await completeMutation.mutateAsync({
+        jobId: captureJobId,
         data: {
           gps: {
-            latitude: gps.latitude,
-            longitude: gps.longitude,
-            accuracy: gps.accuracy,
-            capturedAtMs: gps.capturedAtMs,
+            latitude: freshGps.latitude,
+            longitude: freshGps.longitude,
+            accuracy: freshGps.accuracy,
+            capturedAtMs: freshGps.capturedAtMs,
           },
           ...(isCleaningJob ? cleanerData : {}),
         },
-      },
-      {
-        onSuccess: () => {
-          setIsCompleteDialogOpen(false);
-          toast.success(t("Job completed successfully."));
-        },
-        onError: (error) => toast.error(getApiErrorMessage(error, t, language)),
-      },
-    );
+      });
+      if (
+        !isMountedRef.current ||
+        gpsCaptureJobIdRef.current !== captureJobId
+      ) {
+        return;
+      }
+      setIsCompleteDialogOpen(false);
+      toast.success(t("Job completed successfully."));
+    } catch (error) {
+      if (
+        !isMountedRef.current ||
+        gpsCaptureJobIdRef.current !== captureJobId
+      ) {
+        return;
+      }
+      if (error instanceof CompletionGpsVerificationError) {
+        setCompletionGpsError(error.message);
+        setIsCompleteDialogOpen(false);
+        toast.error(error.message);
+      } else {
+        toast.error(getApiErrorMessage(error, t, language));
+      }
+    } finally {
+      if (
+        isMountedRef.current &&
+        gpsCaptureJobIdRef.current === captureJobId
+      ) {
+        completionLockRef.current = false;
+        setIsVerifyingCompletionGps(false);
+      }
+    }
   };
 
   const renderBeforePhotoStep = () => {
@@ -1387,7 +1710,7 @@ function EmployeeFieldWorkPanelForJob({
               id="employee-before-photos-title"
               className="text-lg font-semibold"
             >
-              {t("Before-Work Photos")}
+              {t("Before Maintenance Photos")}
             </h2>
             <p className="break-words text-sm leading-6 text-muted-foreground [overflow-wrap:anywhere]">
               {isBranchJob
@@ -1399,16 +1722,22 @@ function EmployeeFieldWorkPanelForJob({
                   )}
             </p>
           </div>
-          <span className="shrink-0 rounded-full bg-primary/10 px-3 py-1.5 text-sm font-semibold tabular-nums text-primary">
-            {t("{count} of {required} saved", {
-              count: Math.min(REQUIRED_PHOTOS_PER_TYPE, persistedCount),
-              required: REQUIRED_PHOTOS_PER_TYPE,
-            })}
-          </span>
+        </div>
+
+        <div className="flex min-w-0 items-center justify-between gap-3 rounded-2xl bg-[#0b2146] px-4 py-3 text-white">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <Camera className="size-5 shrink-0 text-blue-300" aria-hidden="true" />
+            <span className="min-w-0 break-words text-sm font-semibold tabular-nums [overflow-wrap:anywhere]">
+              {t("{count} of {required} photos uploaded", {
+                count: Math.min(REQUIRED_PHOTOS_PER_TYPE, persistedCount),
+                required: REQUIRED_PHOTOS_PER_TYPE,
+              })}
+            </span>
+          </div>
         </div>
 
         <div
-          className="h-2 overflow-hidden rounded-full bg-muted"
+          className="h-2 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800"
           role="progressbar"
           aria-label={t("Before photo progress")}
           aria-valuemin={0}
@@ -1416,7 +1745,7 @@ function EmployeeFieldWorkPanelForJob({
           aria-valuenow={Math.min(REQUIRED_PHOTOS_PER_TYPE, persistedCount)}
         >
           <div
-            className="h-full rounded-full bg-primary transition-[width]"
+            className="h-full rounded-full bg-[#1261d8] transition-[width]"
             style={{
               width: `${Math.min(100, (persistedCount / REQUIRED_PHOTOS_PER_TYPE) * 100)}%`,
             }}
@@ -1504,7 +1833,7 @@ function EmployeeFieldWorkPanelForJob({
           </>
         )}
 
-        <ul className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 min-[1024px]:grid-cols-3">
+        <ul className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-3">
           {Array.from({ length: REQUIRED_PHOTOS_PER_TYPE }, (_, index) => {
             const savedPhoto = persistedPhotos[index];
             const pendingPhoto = savedPhoto
@@ -1628,7 +1957,7 @@ function EmployeeFieldWorkPanelForJob({
               id="employee-after-photos-title"
               className="text-lg font-semibold"
             >
-              {t("After-Work Photos")}
+              {t("After Maintenance Photos")}
             </h2>
             <p className="break-words text-sm leading-6 text-muted-foreground [overflow-wrap:anywhere]">
               {isBranchJob
@@ -1636,16 +1965,22 @@ function EmployeeFieldWorkPanelForJob({
                 : t("Capture three clear photos after completing the ATM work.")}
             </p>
           </div>
-          <span className="shrink-0 rounded-full bg-primary/10 px-3 py-1.5 text-sm font-semibold tabular-nums text-primary">
-            {t("{count} of {required} saved", {
-              count: Math.min(REQUIRED_PHOTOS_PER_TYPE, persistedCount),
-              required: REQUIRED_PHOTOS_PER_TYPE,
-            })}
-          </span>
+        </div>
+
+        <div className="flex min-w-0 items-center justify-between gap-3 rounded-2xl bg-[#0b2146] px-4 py-3 text-white">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <Camera className="size-5 shrink-0 text-blue-300" aria-hidden="true" />
+            <span className="min-w-0 break-words text-sm font-semibold tabular-nums [overflow-wrap:anywhere]">
+              {t("{count} of {required} photos uploaded", {
+                count: Math.min(REQUIRED_PHOTOS_PER_TYPE, persistedCount),
+                required: REQUIRED_PHOTOS_PER_TYPE,
+              })}
+            </span>
+          </div>
         </div>
 
         <div
-          className="h-2 overflow-hidden rounded-full bg-muted"
+          className="h-2 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800"
           role="progressbar"
           aria-label={t("After photo progress")}
           aria-valuemin={0}
@@ -1653,7 +1988,7 @@ function EmployeeFieldWorkPanelForJob({
           aria-valuenow={Math.min(REQUIRED_PHOTOS_PER_TYPE, persistedCount)}
         >
           <div
-            className="h-full rounded-full bg-primary transition-[width]"
+            className="h-full rounded-full bg-[#1261d8] transition-[width]"
             style={{
               width: `${Math.min(100, (persistedCount / REQUIRED_PHOTOS_PER_TYPE) * 100)}%`,
             }}
@@ -1739,7 +2074,7 @@ function EmployeeFieldWorkPanelForJob({
           </>
         )}
 
-        <ul className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 min-[1024px]:grid-cols-3">
+        <ul className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-3">
           {Array.from({ length: REQUIRED_PHOTOS_PER_TYPE }, (_, index) => {
             const savedPhoto = persistedPhotos[index];
             const pendingPhoto = savedPhoto
@@ -1834,12 +2169,20 @@ function EmployeeFieldWorkPanelForJob({
   };
 
   return (
-    <Card className="min-w-0 overflow-hidden rounded-2xl border bg-card p-3 shadow-sm sm:p-4">
-      <CardHeader
-        className={`min-w-0 ${employeeLanguageClasses(language, "p-0 pb-2", "p-0 pb-2")}`}
-      >
-        <CardTitle className="text-lg">{t("Field Work")}</CardTitle>
-      </CardHeader>
+    <Card
+      className={
+        enableWizard
+          ? "min-w-0 border-0 bg-transparent p-0 shadow-none"
+          : "min-w-0 rounded-2xl border bg-card p-3 shadow-sm sm:p-4"
+      }
+    >
+      {!enableWizard && (
+        <CardHeader
+          className={`min-w-0 ${employeeLanguageClasses(language, "p-0 pb-2", "p-0 pb-2")}`}
+        >
+          <CardTitle className="text-lg">{t("Field Work")}</CardTitle>
+        </CardHeader>
+      )}
       <CardContent
         className={`min-w-0 ${employeeLanguageClasses(language, "space-y-4 p-0", "space-y-3 p-0")}`}
       >
@@ -1886,12 +2229,24 @@ function EmployeeFieldWorkPanelForJob({
         <EmployeeJobWorkflowWizard
           enabled={enableWizard}
           jobId={job._id}
+          jobTitle={job.title}
+          jobSubtitle={[job.jobId, targetDetails.name || targetDetails.identity]
+            .filter(Boolean)
+            .join(" · ")}
           steps={workflowSteps}
-          canContinue={(stepId) =>
-            stepId !== "before" ||
-            persistedCounts.before >= REQUIRED_PHOTOS_PER_TYPE
-          }
-          continueBlockedMessage="Save all three Before photos to continue to Perform Work."
+          canContinue={(stepId) => {
+            if (stepId === "gps") {
+              return gpsVerifiedForWorkflow && gpsReady;
+            }
+            if (stepId === "before") {
+              return persistedCounts.before >= REQUIRED_PHOTOS_PER_TYPE;
+            }
+            return true;
+          }}
+          continueBlockedMessages={{
+            gps: "Verify your location before proceeding.",
+            before: "Save all three Before photos to continue to Perform Work.",
+          }}
           navigationLocked={navigationLocked}
           navigationLockedMessage="Wait for the photo upload to finish before changing steps or putting the job on hold."
           onHold={onRequestHold}
@@ -1904,6 +2259,12 @@ function EmployeeFieldWorkPanelForJob({
                 : undefined
           }
           holdPending={holdPending}
+          onComplete={() => setIsCompleteDialogOpen(true)}
+          completeDisabled={completionActionDisabled}
+          completePending={
+            isVerifyingCompletionGps || completeMutation.isPending
+          }
+          completeDisabledMessage={completionDisabledMessage}
         >
         <section
           id="employee-gps-verification"
@@ -1922,11 +2283,11 @@ function EmployeeFieldWorkPanelForJob({
                 {t("GPS Verification")}
               </h3>
               <p className="break-words text-sm leading-6 text-muted-foreground [overflow-wrap:anywhere]">
-                {enableWizard && isBranchJob
-                  ? t("Review the assigned Branch information below.")
-                  : t(
-                      "Stay within 20 m of the assigned ATM. The server checks your location again when you complete the job.",
-                    )}
+                {t(
+                  isBranchJob
+                    ? "Stay within 20 m of the assigned Branch. The server checks your location again when you complete the job."
+                    : "Stay within 20 m of the assigned ATM. The server checks your location again when you complete the job.",
+                )}
               </p>
             </div>
             <span
@@ -1941,7 +2302,9 @@ function EmployeeFieldWorkPanelForJob({
               }`}
               role="status"
             >
-              {gps && gpsFreshness === "fresh" && withinRadius
+              {branchRequestPending
+                ? t("Waiting for Admin Approval")
+                : gps && gpsFreshness === "fresh" && withinRadius
                 ? t("Within 20 m")
                 : gps && gpsFreshness === "fresh" && distance !== null
                   ? t("Outside 20 m")
@@ -1954,16 +2317,16 @@ function EmployeeFieldWorkPanelForJob({
           </div>
 
           {enableWizard &&
-            (atm || targetDetails.name || targetDetails.identity) && (
+            (targetAtm || targetDetails.name || targetDetails.identity) && (
               <div className="rounded-xl bg-foreground px-4 py-3 text-background">
                 <p className="text-xs font-medium opacity-75">
                   {t(isBranchJob ? "Assigned Branch" : "Assigned ATM")}
                 </p>
                 <p className="mt-1 break-words text-base font-semibold [overflow-wrap:anywhere]">
-                  {atm
-                    ? atm.clientAtmId ||
-                      atm.atmId ||
-                      atm.locationName ||
+                  {targetAtm
+                    ? targetAtm.clientAtmId ||
+                      targetAtm.atmId ||
+                      targetAtm.locationName ||
                       t("Not available")
                     : targetDetails.name ||
                       targetDetails.identity ||
@@ -1977,16 +2340,96 @@ function EmployeeFieldWorkPanelForJob({
               </div>
             )}
 
-          {isBranchJob ? (
+          {!gpsTarget &&
+          isBranchJob &&
+          gpsTargetResolution.locationUnconfigured === true ? (
+            <div
+              className="space-y-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4"
+              role="status"
+            >
+              <h4 className="font-semibold">
+                {t("Branch Location Not Configured")}
+              </h4>
+              <p className="text-sm leading-6">
+                {t(
+                  "The official location for this Branch has not been configured. If you are currently at the Branch, submit your current location for Admin approval.",
+                )}
+              </p>
+              {branchRequestPending ? (
+                <div className="space-y-3">
+                  <p className="font-medium">{t("Waiting for Admin Approval")}</p>
+                  <p className="text-sm leading-6">
+                    {t(
+                      "Your location request has been submitted successfully. Please wait for Admin approval.",
+                    )}
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="min-h-11"
+                    disabled={branchJobRequestsQuery.isFetching}
+                    onClick={() => {
+                      void Promise.all([
+                        branchJobRequestsQuery.refetch(),
+                        queryClient.invalidateQueries({
+                          queryKey: ["job", job._id],
+                        }),
+                        queryClient.invalidateQueries({
+                          queryKey: ["branches", branchId],
+                        }),
+                      ]);
+                    }}
+                  >
+                    {branchJobRequestsQuery.isFetching
+                      ? t("Refreshing...")
+                      : t("Refresh Status")}
+                  </Button>
+                </div>
+              ) : (
+                <>
+                  {branchRequestRejected && (
+                    <div className="space-y-1 rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
+                      <p className="font-semibold">
+                        {t("Location request rejected")}
+                      </p>
+                      {latestBranchJobRequest?.rejectionReason && (
+                        <p className="break-words">
+                          {latestBranchJobRequest.rejectionReason}
+                        </p>
+                      )}
+                      <p>
+                        {t(
+                          "Capture your current GPS location again and resubmit for Admin approval.",
+                        )}
+                      </p>
+                    </div>
+                  )}
+                  {branchJobRequestsQuery.isError && (
+                    <p className="text-sm text-destructive" role="alert">
+                      {t("Could not refresh Branch location request status.")}
+                    </p>
+                  )}
+                  {!gps && (
+                    <p className="text-sm">
+                      {t(
+                        "Allow location access when your browser asks, then capture your current location.",
+                      )}
+                    </p>
+                  )}
+                </>
+              )}
+            </div>
+          ) : !gpsTarget && isBranchJob ? (
             <p
               className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 text-sm leading-6"
               role="status"
             >
               {t(
-                "The current GPS completion check requires an ATM target. Branch-only GPS completion is not supported.",
+                gpsTargetResolution.error ??
+                  "Branch location could not be verified. Verify the linked Branch in Branch Master.",
               )}
             </p>
-          ) : !hasAtmCoordinates ? (
+          ) : !gpsTarget && !isBranchJob ? (
             <p
               className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 text-sm leading-6"
               role="status"
@@ -2001,7 +2444,7 @@ function EmployeeFieldWorkPanelForJob({
             <dl className="grid gap-3 sm:grid-cols-3">
               <div className="rounded-xl bg-muted/50 p-3">
                 <dt className="text-sm text-muted-foreground">
-                  {t("Distance from ATM")}
+                  {t(isBranchJob ? "Distance from Branch" : "Distance from ATM")}
                 </dt>
                 <dd
                   className={`mt-1 text-lg font-semibold tabular-nums ${
@@ -2058,7 +2501,11 @@ function EmployeeFieldWorkPanelForJob({
               className="rounded-xl bg-destructive/10 p-3 text-sm leading-6 text-destructive"
               role="alert"
             >
-              {t("Move within 20 m of the ATM and refresh your location to continue.")}
+              {t(
+                isBranchJob
+                  ? "Move within 20 m of the Branch and refresh your location to continue."
+                  : "Move within 20 m of the ATM and refresh your location to continue.",
+              )}
             </p>
           )}
           {gps && gpsFreshness === "stale" && (
@@ -2104,6 +2551,67 @@ function EmployeeFieldWorkPanelForJob({
             </p>
           )}
 
+          {isBranchJob &&
+            gpsTargetResolution.locationUnconfigured === true &&
+            !branchRequestPending &&
+            gps &&
+            gpsFreshness === "fresh" && (
+              <div className="space-y-3 rounded-xl border-t pt-4">
+                {!isAcceptableATMLocationRequestAccuracy(gps.accuracy) && (
+                  <p className="text-sm text-destructive" role="alert">
+                    {t(
+                      "GPS accuracy must be 50 meters or better. Retry GPS capture in a clearer area before submitting the location request.",
+                    )}
+                  </p>
+                )}
+                <label className="flex min-h-11 items-center gap-3 text-sm">
+                  <input
+                    type="checkbox"
+                    className="size-4 accent-primary"
+                    checked={branchSubmissionConfirmed}
+                    onChange={(event) =>
+                      setBranchSubmissionConfirmed(event.target.checked)
+                    }
+                    disabled={
+                      !isGpsCaptureFresh(gps.capturedAtMs) ||
+                      !isAcceptableATMLocationRequestAccuracy(gps.accuracy)
+                    }
+                  />
+                  <span>{t("I confirm I am currently at this Branch.")}</span>
+                </label>
+                <Button
+                  type="button"
+                  className="min-h-11 w-full whitespace-normal sm:w-auto"
+                  onClick={() => void submitBranchJobLocationForReview()}
+                  disabled={
+                    locationRequestMutation.isPending ||
+                    branchJobRequestsQuery.isLoading ||
+                    branchJobRequestsQuery.isError ||
+                    !branchSubmissionConfirmed ||
+                    !isGpsCaptureFresh(gps.capturedAtMs) ||
+                    !isAcceptableATMLocationRequestAccuracy(gps.accuracy)
+                  }
+                >
+                  {locationRequestMutation.isPending ? (
+                    <LoaderCircle className="animate-spin" />
+                  ) : (
+                    <MapPin />
+                  )}
+                  {locationRequestMutation.isPending
+                    ? t("Submitting location request...")
+                    : t("Submit Current Location")}
+                </Button>
+              </div>
+            )}
+          {branchTaskConflict && (
+            <Link
+              to="/employee/location-tasks"
+              className="inline-flex min-h-11 items-center text-sm font-medium text-primary underline underline-offset-4"
+            >
+              {t("Open Location Tasks")}
+            </Link>
+          )}
+
           <div className="flex flex-col gap-2 min-[480px]:flex-row">
             <Button
               type="button"
@@ -2113,7 +2621,11 @@ function EmployeeFieldWorkPanelForJob({
                 "min-h-12 h-auto w-full whitespace-normal py-3 leading-5 min-[480px]:w-auto",
               )}
               onClick={acquireLocation}
-              disabled={isLocating || locationRequestMutation.isPending}
+              disabled={
+                isLocating ||
+                locationRequestMutation.isPending ||
+                branchRequestPending
+              }
               aria-busy={isLocating}
             >
               {isLocating ? (
@@ -2123,6 +2635,10 @@ function EmployeeFieldWorkPanelForJob({
               )}
               {isLocating
                 ? t("Checking location...")
+                : gpsTargetResolution.locationUnconfigured
+                  ? gps
+                    ? t("Capture Current Location Again")
+                    : t("Capture Current Location")
                 : gps
                   ? t("Retry GPS capture")
                   : t("Verify Location")}
@@ -2155,7 +2671,9 @@ function EmployeeFieldWorkPanelForJob({
               )}
           </div>
 
-          {atm && canSubmitEmployeeATMLocationRequest(atm) && gps && (
+          {targetAtm &&
+            canSubmitEmployeeATMLocationRequest(targetAtm) &&
+            gps && (
             <div className="space-y-2 border-t pt-4">
               {!isAcceptableATMLocationRequestAccuracy(gps.accuracy) && (
                 <p className="text-sm text-destructive" role="alert">
@@ -2189,6 +2707,7 @@ function EmployeeFieldWorkPanelForJob({
 
         {renderBeforePhotoStep()}
 
+        <div className="space-y-4">
         <section
           id="employee-work-description"
           aria-labelledby="employee-work-description-title"
@@ -2204,7 +2723,7 @@ function EmployeeFieldWorkPanelForJob({
                   id="employee-work-description-title"
                   className="text-lg font-semibold"
                 >
-                  {t("Maintenance in progress")}
+                  {t("Work instructions")}
                 </h3>
                 <p className="text-sm leading-6 text-muted-foreground">
                   {t("Complete the requested work and record anything used.")}
@@ -2308,6 +2827,7 @@ function EmployeeFieldWorkPanelForJob({
             </div>
           </section>
         )}
+        </div>
 
         {renderAfterPhotoStep()}
 
@@ -2329,6 +2849,19 @@ function EmployeeFieldWorkPanelForJob({
             </span>
           </header>
           <div className="space-y-4">
+            {completionGpsError && (
+              <p
+                className="break-words rounded-xl border border-rose-300 bg-rose-50 p-3 text-sm text-rose-900 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-100 [overflow-wrap:anywhere]"
+                role="alert"
+              >
+                {completionGpsError}
+              </p>
+            )}
+            {enableWizard && (
+              <p className="text-sm leading-6 text-muted-foreground">
+                {t("A fresh location is verified when you confirm completion.")}
+              </p>
+            )}
             {enableWizard && (
               <section className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-950/40">
               <h4 className="text-sm font-semibold">{t("Job information")}</h4>
@@ -2449,8 +2982,7 @@ function EmployeeFieldWorkPanelForJob({
             )}
 
             {enableWizard &&
-              (!gpsReady ||
-              !evidenceComplete ||
+              (!evidenceComplete ||
               isUploading ||
               pendingIntentRecords.length > 0 ||
                 cleaningDetailsMissing) && (
@@ -2462,32 +2994,6 @@ function EmployeeFieldWorkPanelForJob({
                   {t("Missing requirements")}
                 </h3>
                 <ul className="list-disc space-y-1 pl-5 text-sm">
-                  {!gpsReady && (
-                    <li>
-                      {isBranchJob
-                        ? t(
-                            "The current GPS completion check requires an ATM target. Branch-only GPS completion is not supported.",
-                          )
-                        : !hasAtmCoordinates
-                          ? t(
-                              "ATM location is not configured. Acquire your current location and submit it for Admin or SuperAdmin approval before completing this job.",
-                            )
-                          : gps && gpsFreshness === "stale"
-                            ? t(
-                                "GPS location is older than 2 minutes. Capture GPS again before completing the job.",
-                              )
-                            : gps &&
-                                gpsFreshness === "fresh" &&
-                                distance !== null &&
-                                !withinRadius
-                              ? t(
-                                  "Move within 20 m of the ATM and refresh your location to continue.",
-                                )
-                              : t(
-                                  "Get your current location to complete this job.",
-                                )}
-                    </li>
-                  )}
                   {photoTypes
                     .filter(
                       ({ type }) =>
@@ -2535,10 +3041,10 @@ function EmployeeFieldWorkPanelForJob({
               <ul className="mt-2 space-y-2 text-sm">
                 <li className="flex items-center justify-between gap-3">
                   <span className="text-muted-foreground">{t("GPS evidence")}</span>
-                  <span className={gpsReady ? "font-semibold text-emerald-700 dark:text-emerald-300" : "font-semibold text-amber-700 dark:text-amber-300"}>
+                  <span className={gpsReady ? "font-semibold text-emerald-700 dark:text-emerald-300" : "font-semibold text-blue-700 dark:text-blue-300"}>
                     {gpsReady
                       ? t("Ready")
-                      : t("Required")}
+                      : t("Verified on completion")}
                   </span>
                 </li>
                 <li className="flex items-center justify-between gap-3">
@@ -2584,40 +3090,6 @@ function EmployeeFieldWorkPanelForJob({
                 {t("All 3 Before and 3 After photos are uploaded.")}
               </p>
             )}
-            <div className="space-y-3 border-t border-border pt-4">
-              {evidenceComplete && (
-                <Button
-                  type="button"
-                  className="min-h-12 w-full sm:w-auto"
-                  disabled={
-                    !canComplete || completeMutation.isPending || isUploading
-                  }
-                  onClick={() => setIsCompleteDialogOpen(true)}
-                >
-                  {completeMutation.isPending ? (
-                    <LoaderCircle className="animate-spin" />
-                  ) : (
-                    <CircleCheck />
-                  )}
-                  {t("Complete Job")}
-                </Button>
-              )}
-              {!gps && evidenceComplete && (
-                <p className="break-words text-sm text-muted-foreground [overflow-wrap:anywhere]">
-                  {t("Get your current location to complete this job.")}
-                </p>
-              )}
-              {gps &&
-                !withinRadius &&
-                distance !== null &&
-                evidenceComplete && (
-                  <p className="break-words text-sm text-muted-foreground [overflow-wrap:anywhere]">
-                    {t(
-                      "Move within 20 m of the ATM and refresh your location to continue.",
-                    )}
-                  </p>
-                )}
-            </div>
           </div>
         </section>
         </EmployeeJobWorkflowWizard>
@@ -2626,16 +3098,28 @@ function EmployeeFieldWorkPanelForJob({
       <Dialog
         open={isCompleteDialogOpen}
         onOpenChange={(open) => {
-          if (!completeMutation.isPending) setIsCompleteDialogOpen(open);
+          if (!completeMutation.isPending && !isVerifyingCompletionGps) {
+            setIsCompleteDialogOpen(open);
+          }
         }}
       >
         <DialogContent className="max-h-[95dvh] w-[calc(100vw-1rem)] max-w-lg overflow-y-auto">
           <DialogTitle>{t("Complete this job?")}</DialogTitle>
           <DialogDescription className="mt-2">
             {t(
-              "The server will validate your GPS coordinates. Once completed, you cannot continue working on this job unless an authorized user changes its status.",
+              "After you confirm, a fresh GPS position will be checked by the server. Once completed, you cannot continue working on this job unless an authorized user changes its status.",
             )}
           </DialogDescription>
+          {isVerifyingCompletionGps && (
+            <p
+              className="mt-3 flex items-center gap-2 text-sm font-medium text-primary"
+              role="status"
+              aria-live="polite"
+            >
+              <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+              {t("Verifying location...")}
+            </p>
+          )}
           {isCleaningJob && (
             <div className="mt-5 space-y-4">
               <div className="space-y-2">
@@ -2731,7 +3215,9 @@ function EmployeeFieldWorkPanelForJob({
               type="button"
               variant="outline"
               className="min-h-11"
-              disabled={completeMutation.isPending}
+              disabled={
+                completeMutation.isPending || isVerifyingCompletionGps
+              }
               onClick={() => setIsCompleteDialogOpen(false)}
             >
               {t("Cancel")}
@@ -2739,13 +3225,20 @@ function EmployeeFieldWorkPanelForJob({
             <Button
               type="button"
               className="min-h-11"
-              disabled={completeMutation.isPending || !canComplete}
+              disabled={completeMutation.isPending || isVerifyingCompletionGps}
+              aria-busy={isVerifyingCompletionGps || completeMutation.isPending}
               onClick={completeJob}
             >
-              {completeMutation.isPending && (
+              {(isVerifyingCompletionGps || completeMutation.isPending) && (
                 <LoaderCircle className="animate-spin" />
               )}
-              {t("Confirm completion")}
+              {t(
+                isVerifyingCompletionGps
+                  ? "Verifying location..."
+                  : completeMutation.isPending
+                    ? "Completing..."
+                    : "Confirm completion",
+              )}
             </Button>
           </div>
         </DialogContent>

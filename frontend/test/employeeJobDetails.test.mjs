@@ -16,7 +16,10 @@ import {
   getEmployeeJobStatusClassName,
   parseEmployeeJobStatusFilter,
 } from "../src/features/jobs/utils/employeeJobs.utils.ts";
-import { getEmployeeJobTargetDetails } from "../src/features/jobs/utils/employeeJobTarget.utils.ts";
+import {
+  getEmployeeJobGpsTarget,
+  getEmployeeJobTargetDetails,
+} from "../src/features/jobs/utils/employeeJobTarget.utils.ts";
 
 test("employee layout class helper selects Tamil-only layout classes", () => {
   assert.equal(
@@ -171,8 +174,21 @@ test("employee workflow stages never treat restored GPS flags as fresh evidence"
     "not-started",
     "not-started",
     "not-started",
-    "not-started",
   ]);
+  assert.deepEqual(
+    assigned.map((stage) => stage.id),
+    ["gps", "before", "work", "after", "review"],
+  );
+  assert.deepEqual(
+    assigned.map((stage) => stage.label),
+    [
+      "GPS Verification",
+      "Before Maintenance Photos",
+      "Maintenance Work",
+      "After Maintenance Photos",
+      "Review & Complete",
+    ],
+  );
 
   const inProgress = getEmployeeWorkflowStages({
     status: "IN_PROGRESS",
@@ -189,7 +205,6 @@ test("employee workflow stages never treat restored GPS flags as fresh evidence"
     "completed",
     "in-progress",
     "not-started",
-    "not-started",
     "needs-attention",
   ]);
   assert.equal(inProgress[0].id, "gps");
@@ -204,15 +219,15 @@ test("employee workflow stages never treat restored GPS flags as fresh evidence"
   assert.ok(completed.every((stage) => stage.state === "completed"));
 });
 
-test("GPS step status preserves ATM distance, freshness, and Branch restrictions", () => {
+test("GPS step status requires target verification and preserves the workflow latch", () => {
   const base = {
-    isBranchJob: false,
-    hasAtmCoordinates: true,
+    hasTargetCoordinates: true,
     hasCapture: true,
     isFresh: true,
     distance: 20,
     isLocating: false,
     hasError: false,
+    isVerified: false,
   };
 
   assert.equal(getEmployeeGpsWorkflowStatus(base), "completed");
@@ -229,12 +244,18 @@ test("GPS step status preserves ATM distance, freshness, and Branch restrictions
     "needs-attention",
   );
   assert.equal(
-    getEmployeeGpsWorkflowStatus({ ...base, isBranchJob: true }),
+    getEmployeeGpsWorkflowStatus({ ...base, hasTargetCoordinates: false }),
     "needs-attention",
   );
+  assert.equal(getEmployeeGpsWorkflowStatus({ ...base, hasError: true }), "needs-attention");
   assert.equal(
-    getEmployeeGpsWorkflowStatus({ ...base, hasAtmCoordinates: false }),
-    "needs-attention",
+    getEmployeeGpsWorkflowStatus({
+      ...base,
+      isVerified: true,
+      isFresh: false,
+      distance: null,
+    }),
+    "completed",
   );
   assert.equal(
     getEmployeeGpsWorkflowStatus({
@@ -243,6 +264,7 @@ test("GPS step status preserves ATM distance, freshness, and Branch restrictions
       isFresh: false,
       distance: null,
       isLocating: true,
+      isVerified: false,
     }),
     "in-progress",
   );
@@ -252,9 +274,136 @@ test("GPS step status preserves ATM distance, freshness, and Branch restrictions
       hasCapture: false,
       isFresh: false,
       distance: null,
+      isVerified: false,
     }),
     "not-started",
   );
+});
+
+test("employee GPS targets resolve ATM, authoritative Branch snapshots, and unconfigured-snapshot fallback", () => {
+  const atm = getEmployeeJobGpsTarget({
+    targetType: "ATM",
+    atmId: {
+      _id: "atm-1",
+      locationConfigured: true,
+      location: { type: "Point", coordinates: [0, 0] },
+    },
+  });
+  assert.equal(atm.target?.targetType, "ATM");
+  assert.equal(atm.target?.latitude, 0);
+  assert.equal(atm.target?.longitude, 0);
+
+  const baseSnapshot = {
+    branchId: "branch-1",
+    branchCode: "BR-1",
+    branchName: "Central Branch",
+    address: "1 Main Road",
+    city: "Chennai",
+    bankId: "bank-1",
+    bankName: "Example Bank",
+    locationConfigured: true,
+    location: { type: "Point", coordinates: [80.2, 13.1] },
+    capturedAt: "2025-01-01T00:00:00.000Z",
+  };
+  const configuredSnapshot = getEmployeeJobGpsTarget({
+    targetType: "BRANCH",
+    branchId: {
+      _id: "branch-1",
+      locationConfigured: true,
+      location: { type: "Point", coordinates: [81, 14] },
+    },
+    branchSnapshot: baseSnapshot,
+  });
+  assert.deepEqual(
+    {
+      latitude: configuredSnapshot.target?.latitude,
+      longitude: configuredSnapshot.target?.longitude,
+      locationSource: configuredSnapshot.target?.locationSource,
+    },
+    {
+      latitude: 13.1,
+      longitude: 80.2,
+      locationSource: "BRANCH_SNAPSHOT",
+    },
+  );
+
+  const fallback = getEmployeeJobGpsTarget({
+    targetType: "BRANCH",
+    branchId: {
+      _id: "branch-1",
+      locationConfigured: true,
+      location: { type: "Point", coordinates: [0, 0] },
+    },
+    branchSnapshot: {
+      ...baseSnapshot,
+      locationConfigured: false,
+      location: undefined,
+    },
+  });
+  assert.deepEqual(
+    {
+      latitude: fallback.target?.latitude,
+      longitude: fallback.target?.longitude,
+      locationSource: fallback.target?.locationSource,
+    },
+    {
+      latitude: 0,
+      longitude: 0,
+      locationSource: "BRANCH_CURRENT_FALLBACK",
+    },
+  );
+});
+
+test("employee GPS target resolution fails closed for malformed Branch snapshots and missing fallback targets", () => {
+  const snapshot = {
+    branchId: "branch-1",
+    branchCode: "BR-1",
+    branchName: "Central Branch",
+    address: "1 Main Road",
+    city: "Chennai",
+    bankId: "bank-1",
+    bankName: "Example Bank",
+    locationConfigured: false,
+    capturedAt: "2025-01-01T00:00:00.000Z",
+  };
+  const invalidSnapshot = getEmployeeJobGpsTarget({
+    targetType: "BRANCH",
+    branchId: {
+      _id: "branch-1",
+      locationConfigured: true,
+      location: { type: "Point", coordinates: [80, 13] },
+    },
+    branchSnapshot: {
+      ...snapshot,
+      locationConfigured: true,
+      location: { type: "Point", coordinates: [181, 13] },
+    },
+  });
+  assert.equal(invalidSnapshot.target, undefined);
+  assert.match(invalidSnapshot.error, /snapshot is invalid/i);
+
+  const corruptedSnapshotDoesNotFallback = getEmployeeJobGpsTarget({
+    targetType: "BRANCH",
+    branchId: {
+      _id: "branch-1",
+      locationConfigured: true,
+      location: { type: "Point", coordinates: [80, 13] },
+    },
+    branchSnapshot: {
+      ...snapshot,
+      location: { type: "Point", coordinates: [80, 13] },
+    },
+  });
+  assert.equal(corruptedSnapshotDoesNotFallback.target, undefined);
+  assert.match(corruptedSnapshotDoesNotFallback.error, /snapshot is invalid/i);
+
+  const unavailableFallback = getEmployeeJobGpsTarget({
+    targetType: "BRANCH",
+    branchId: "branch-1",
+    branchSnapshot: snapshot,
+  });
+  assert.equal(unavailableFallback.target, undefined);
+  assert.match(unavailableFallback.error, /Branch in Branch Master/i);
 });
 
 test("employee fieldwork progress counts only persisted photos of the matching type", () => {

@@ -19,20 +19,45 @@ const officialLocationSnapshotSchema = new mongoose.Schema(
       ref: "User",
       default: null,
     },
+    locationWorkflowRevision: {
+      type: Number,
+      min: 0,
+      default: null,
+    },
   },
   { _id: false },
 );
 
 const atmLocationRequestSchema = new mongoose.Schema(
   {
+    targetType: {
+      type: String,
+      enum: ["ATM", "BRANCH"],
+      default: "ATM",
+      required: true,
+    },
     atmId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "ATM",
-      required: true,
+      required: function () {
+        return this.targetType !== "BRANCH";
+      },
+    },
+    branchId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Branch",
+      required: function () {
+        return this.targetType === "BRANCH";
+      },
     },
     locationTaskId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "ATMLocationTask",
+      default: null,
+    },
+    jobId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Job",
       default: null,
     },
     requestType: {
@@ -78,6 +103,10 @@ const atmLocationRequestSchema = new mongoose.Schema(
       min: 0,
       max: 50,
     },
+    capturedAt: {
+      type: Date,
+      default: null,
+    },
     inputSource: {
       type: String,
       enum: ["GPS", "MANUAL"],
@@ -116,12 +145,52 @@ const atmLocationRequestSchema = new mongoose.Schema(
   { timestamps: true },
 );
 
+atmLocationRequestSchema.pre("validate", function () {
+  const hasATM = Boolean(this.atmId);
+  const hasBranch = Boolean(this.branchId);
+  if (hasATM === hasBranch) {
+    this.invalidate("targetType", "Exactly one location target is required");
+  } else if (
+    (this.targetType === "ATM" && !hasATM) ||
+    (this.targetType === "BRANCH" && !hasBranch)
+  ) {
+    this.invalidate("targetType", "Location target does not match targetType");
+  }
+  if (this.locationTaskId && (this.jobId || this.amcId)) {
+    this.invalidate(
+      "locationTaskId",
+      "Task requests cannot also be linked to a Job or AMC",
+    );
+  }
+  if (this.jobId && (this.locationTaskId || this.amcId || hasATM)) {
+    this.invalidate("jobId", "Job requests must be Branch-only and cannot link an AMC or task");
+  }
+  if (this.jobId && this.targetType !== "BRANCH") {
+    this.invalidate("jobId", "Job location requests must target a Branch");
+  }
+});
+
 atmLocationRequestSchema.index(
   { atmId: 1 },
   {
-    name: "atmId_pending_unique",
+    name: "atmId_pending_unique_v2",
     unique: true,
-    partialFilterExpression: { status: "PENDING" },
+    partialFilterExpression: {
+      status: "PENDING",
+      atmId: { $type: "objectId" },
+    },
+  },
+);
+atmLocationRequestSchema.index(
+  { branchId: 1 },
+  {
+    name: "branchId_pending_unique",
+    unique: true,
+    partialFilterExpression: {
+      status: "PENDING",
+      targetType: "BRANCH",
+      branchId: { $type: "objectId" },
+    },
   },
 );
 atmLocationRequestSchema.index({ status: 1, submittedAt: -1 });

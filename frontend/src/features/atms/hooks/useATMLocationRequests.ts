@@ -5,6 +5,7 @@ import {
   getATMLocationRequests,
   reopenATMLocationRequests,
   rejectATMLocationRequest,
+  reopenBranchLocationRequests,
   submitATMLocationRequest,
 } from "../services/atm-location-requests.service";
 import type {
@@ -23,6 +24,10 @@ export const useATMLocationRequests = (
     districtId?: string;
     regionId?: string;
     employeeId?: string;
+    targetType?: "ATM" | "BRANCH";
+    branchId?: string;
+    jobId?: string;
+    bankId?: string;
   } = {},
 ) =>
   useQuery({
@@ -54,6 +59,11 @@ export const useSubmitATMLocationRequest = () => {
       await queryClient.invalidateQueries({
         queryKey: ["my-atm-location-requests", payload.atmId],
       });
+      await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["branch-job-location-requests"] }),
+      queryClient.invalidateQueries({ queryKey: ["job"] }),
+      queryClient.invalidateQueries({ queryKey: ["jobs"] }),
+      ]);
     },
   });
 };
@@ -77,6 +87,11 @@ const useReviewMutation = <TVariables, TData>(
         queryClient.invalidateQueries({ queryKey: ["atm-location-tasks"] }),
         queryClient.invalidateQueries({ queryKey: ["atms"] }),
         queryClient.invalidateQueries({ queryKey: ["atm"] }),
+        queryClient.invalidateQueries({
+          queryKey: ["branch-job-location-requests"],
+        }),
+        queryClient.invalidateQueries({ queryKey: ["job"] }),
+        queryClient.invalidateQueries({ queryKey: ["jobs"] }),
         ...(atmId
           ? [queryClient.invalidateQueries({
               queryKey: ["my-atm-location-requests", atmId],
@@ -101,4 +116,9 @@ export const useRejectATMLocationRequest = () =>
 export const useReopenATMLocationRequests = () =>
   useReviewMutation<{ atmId: string }, Awaited<ReturnType<typeof reopenATMLocationRequests>>>(
     ({ atmId }) => reopenATMLocationRequests(atmId),
+  );
+
+export const useReopenBranchLocationRequests = () =>
+  useReviewMutation<{ branchId: string }, Awaited<ReturnType<typeof reopenBranchLocationRequests>>>(
+    ({ branchId }) => reopenBranchLocationRequests(branchId),
   );

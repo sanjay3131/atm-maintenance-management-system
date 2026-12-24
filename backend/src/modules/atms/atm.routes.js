@@ -15,6 +15,7 @@ import {
   approveATMLocationRequest,
   rejectATMLocationRequest,
   reopenATMLocationRequests,
+  reopenBranchLocationRequests,
   createATMLocationTasks,
   getATMLocationTasks,
   downloadATMUploadTemplate,
@@ -238,6 +239,14 @@ router.post(
   authorizeRoles("admin", "superAdmin"),
   validateRouteRequest(atmIdParamsSchema, "params"),
   reopenATMLocationRequests,
+);
+
+router.post(
+  "/branches/:id/location-requests/reopen",
+  verifyAccessToken,
+  authorizeRoles("admin", "superAdmin"),
+  validateRouteRequest(atmIdParamsSchema, "params"),
+  reopenBranchLocationRequests,
 );
 
 router.post(
