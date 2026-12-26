@@ -912,6 +912,8 @@ export const employeeEnglish = {
     "{filename}: use a JPEG, PNG, or WebP image.",
   "{filename}: maximum file size is 5 MB.":
     "{filename}: maximum file size is 5 MB.",
+  "{filename}: The selected image could not be prepared for upload.":
+    "{filename}: The selected image could not be prepared for upload.",
   "Only the first valid image was used to replace this photo.":
     "Only the first valid image was used to replace this photo.",
   "{filename}: this file is already selected.":
@@ -2059,6 +2061,8 @@ const employeeTamil: Dictionary = {
     "{filename}: JPEG, PNG அல்லது WebP படத்தைத் தேர்ந்தெடுக்கவும்.",
   "{filename}: maximum file size is 5 MB.":
     "{filename}: படத்தின் அளவு 5 MB-க்கு மேல் இருக்கக்கூடாது.",
+  "{filename}: The selected image could not be prepared for upload.":
+    "{filename}: தேர்ந்தெடுக்கப்பட்ட படத்தை பதிவேற்றத்திற்குத் தயாரிக்க முடியவில்லை.",
   "Only the first valid image was used to replace this photo.":
     "முதல் சரியான படம் மட்டுமே மாற்றத்திற்குப் பயன்படுத்தப்பட்டது.",
   "{filename}: this file is already selected.":

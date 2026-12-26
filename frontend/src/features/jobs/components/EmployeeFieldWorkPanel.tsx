@@ -75,10 +75,7 @@ import {
   useEmployeeLanguage,
   type EmployeeTranslationKey,
 } from "@/features/employee-portal/i18n";
-import {
-  ImagePreparationError,
-  prepareImageForUpload,
-} from "../utils/imagePreparation";
+import { prepareImageForUpload } from "../utils/imagePreparation";
 import { createFinalizationRetryCoordinator } from "../utils/finalizationRetry";
 import {
   getEligiblePhotoUploads,
@@ -987,12 +984,6 @@ function EmployeeFieldWorkPanelForJob({
             filename: file.name,
           }),
         );
-      } else if (file.size > MAX_FILE_SIZE) {
-        issues.push(
-          t("{filename}: maximum file size is 5 MB.", {
-            filename: file.name,
-          }),
-        );
       } else {
         validFiles.push(file);
       }
@@ -1011,14 +1002,19 @@ function EmployeeFieldWorkPanelForJob({
     }
 
     preparationLockRef.current = true;
-    preparationAbortRef.current = new AbortController();
+    const preparationController = new AbortController();
+    preparationAbortRef.current = preparationController;
     setPreparingPhotoType(photoType);
-    try {
-      const filesToPrepare = isReplace ? validFiles.slice(0, 1) : validFiles;
-      const accepted: PendingPhoto[] = [];
-      const fingerprints = new Set(currentSelection.map((photo) => photo.id));
+    const filesToPrepare = isReplace ? validFiles.slice(0, 1) : validFiles;
+    const accepted: PendingPhoto[] = [];
+    const fingerprints = new Set(currentSelection.map((photo) => photo.id));
+    let selectionCommitted = false;
 
+    try {
       for (const [index, file] of filesToPrepare.entries()) {
+        if (preparationController.signal.aborted || !isMountedRef.current) {
+          break;
+        }
         if (!isReplace && accepted.length >= availableSlots) {
           issues.push(
             t(
@@ -1033,53 +1029,80 @@ function EmployeeFieldWorkPanelForJob({
           break;
         }
 
-        const preparedFile = await prepareImageForUpload(file, {
-          signal: preparationAbortRef.current.signal,
-        });
-        if (!isMountedRef.current) return;
-        const id = getFileId(preparedFile);
-        const duplicate = fingerprints.has(id);
-        if (duplicate && (!isReplace || id !== target?.id)) {
+        try {
+          const preparedFile = await prepareImageForUpload(file, {
+            signal: preparationController.signal,
+          });
+          if (
+            !isMountedRef.current ||
+            preparationController.signal.aborted
+          ) {
+            break;
+          }
+          if (preparedFile.size > MAX_FILE_SIZE) {
+            issues.push(
+              t("{filename}: maximum file size is 5 MB.", {
+                filename: file.name,
+              }),
+            );
+            continue;
+          }
+          const id = getFileId(preparedFile);
+          const duplicate = fingerprints.has(id);
+          if (duplicate && (!isReplace || id !== target?.id)) {
+            issues.push(
+              t("{filename}: this file is already selected.", {
+                filename: file.name,
+              }),
+            );
+            continue;
+          }
+          fingerprints.add(id);
+          accepted.push({
+            id,
+            clientPhotoId: crypto.randomUUID(),
+            file: preparedFile,
+            photoType,
+            previewUrl: URL.createObjectURL(preparedFile),
+          });
+        } catch {
+          if (preparationController.signal.aborted || !isMountedRef.current) {
+            break;
+          }
           issues.push(
-            t("{filename}: this file is already selected.", {
+            t("{filename}: The selected image could not be prepared for upload.", {
               filename: file.name,
             }),
           );
-          continue;
         }
-        fingerprints.add(id);
-        accepted.push({
-          id,
-          clientPhotoId: crypto.randomUUID(),
-          file: preparedFile,
-          photoType,
-          previewUrl: URL.createObjectURL(preparedFile),
-        });
       }
 
-      if (isReplace && accepted[0] && target) {
-        replaceSelection(
-          photoType,
-          currentSelection.map((photo) =>
-            photo.id === target.id ? accepted[0] : photo,
-          ),
-        );
-      } else if (!isReplace && accepted.length > 0) {
-        replaceSelection(photoType, [...currentSelection, ...accepted]);
-      }
-    } catch (error) {
-      if (isMountedRef.current && error instanceof ImagePreparationError) {
-        issues.push(t("The selected image could not be prepared for upload."));
-      } else if (isMountedRef.current) {
-        issues.push(t("The selected image could not be prepared for upload."));
+      if (isMountedRef.current && !preparationController.signal.aborted) {
+        if (isReplace && accepted[0] && target) {
+          replaceSelection(
+            photoType,
+            currentSelection.map((photo) =>
+              photo.id === target.id ? accepted[0] : photo,
+            ),
+          );
+          selectionCommitted = true;
+        } else if (!isReplace && accepted.length > 0) {
+          replaceSelection(photoType, [...currentSelection, ...accepted]);
+          selectionCommitted = true;
+        }
       }
     } finally {
+      if (!selectionCommitted) {
+        accepted.forEach((photo) => URL.revokeObjectURL(photo.previewUrl));
+      }
       if (isMountedRef.current) {
         setPreparingPhotoType(null);
         if (issues.length > 0) toast.error(issues.join(" "));
         setUploadErrors((current) => ({ ...current, [photoType]: "" }));
       }
-      preparationAbortRef.current = null;
+      if (preparationAbortRef.current === preparationController) {
+        preparationAbortRef.current = null;
+      }
       preparationLockRef.current = false;
     }
   };

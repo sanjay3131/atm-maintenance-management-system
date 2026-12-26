@@ -305,6 +305,58 @@ function openCompletionConfirmation() {
 }
 
 describe("EmployeeFieldWorkPanel job changes", () => {
+  it("prepares oversized selections sequentially and retains successes after a failure", async () => {
+    const firstPreparation = deferred<File>();
+    const oversizedPhoto = new File(
+      [new Uint8Array(6 * 1024 * 1024)],
+      "large-photo.jpg",
+      { type: "image/jpeg" },
+    );
+    const corruptPhoto = new File(["corrupt"], "corrupt-photo.png", {
+      type: "image/png",
+    });
+    const oversizedPreparedPhoto = new File(
+      [new Uint8Array(6 * 1024 * 1024)],
+      "too-large.png",
+      { type: "image/jpeg" },
+    );
+    const preparedPhoto = new File(["prepared"], "large-photo.jpg", {
+      type: "image/jpeg",
+    });
+    mocks.prepareImage.mockImplementation((file: File) => {
+      if (file.name === "large-photo.jpg") return firstPreparation.promise;
+      if (file.name === "corrupt-photo.png") {
+        return Promise.reject(new Error("decode failed"));
+      }
+      return Promise.resolve(oversizedPreparedPhoto);
+    });
+
+    renderPanel(makeJob("large-photo-selection"));
+    fireEvent.change(screen.getByLabelText("Choose Before photos"), {
+      target: { files: [oversizedPhoto, corruptPhoto, photoFile()] },
+    });
+
+    await waitFor(() => expect(mocks.prepareImage).toHaveBeenCalledTimes(1));
+    await act(async () => Promise.resolve());
+    expect(mocks.prepareImage).toHaveBeenCalledTimes(1);
+
+    await act(async () => firstPreparation.resolve(preparedPhoto));
+    await waitFor(() => expect(mocks.prepareImage).toHaveBeenCalledTimes(3));
+    expect(await screen.findByAltText("Before photo 1")).toBeTruthy();
+    expect(screen.queryByAltText("Before photo 2")).toBeNull();
+    expect(mocks.prepareImage.mock.calls.map(([file]) => file.name)).toEqual([
+      "large-photo.jpg",
+      "corrupt-photo.png",
+      "evidence.png",
+    ]);
+    await waitFor(() =>
+      expect(screen.queryByText("Preparing Before photos...")).toBeNull(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Upload Before Photos" }));
+    await waitFor(() => expect(mocks.upload).toHaveBeenCalledTimes(1));
+    expect(mocks.upload.mock.calls[0][0].files[0]).toBe(preparedPhoto);
+  });
+
   it("discards pending Before and After selections and revokes their previews", async () => {
     const pendingSelectionChange = vi.fn();
     const view = renderPanel(makeJob("first"), pendingSelectionChange);
@@ -371,6 +423,45 @@ describe("EmployeeFieldWorkPanel job changes", () => {
     await act(async () => preparation.resolve(photoFile()));
     expect(screen.queryByAltText("Before photo 1")).toBeNull();
     expect(URL.createObjectURL).not.toHaveBeenCalled();
+  });
+
+  it("revokes already prepared previews if a later photo is cancelled by a job switch", async () => {
+    const secondPreparation = deferred<File>();
+    mocks.prepareImage.mockImplementation((file: File) =>
+      file.name === "second.png"
+        ? secondPreparation.promise
+        : Promise.resolve(file),
+    );
+    const view = renderPanel(makeJob("first"));
+    const firstPhoto = new File(["first"], "first.png", {
+      type: "image/png",
+    });
+    const secondPhoto = new File(["second"], "second.png", {
+      type: "image/png",
+    });
+
+    fireEvent.change(screen.getByLabelText("Choose Before photos"), {
+      target: { files: [firstPhoto, secondPhoto] },
+    });
+    await waitFor(() => expect(mocks.prepareImage).toHaveBeenCalledTimes(2));
+    expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
+
+    view.rerender(
+      <EmployeeLanguageContext.Provider
+        value={{
+          language: "en",
+          setLanguage: vi.fn(),
+          t: (key, values) => translate("en", key, values),
+        }}
+      >
+        <EmployeeFieldWorkPanel job={makeJob("second")} />
+      </EmployeeLanguageContext.Provider>,
+    );
+    await act(async () => secondPreparation.resolve(secondPhoto));
+
+    expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:pending-1");
+    expect(screen.queryByAltText("Before photo 1")).toBeNull();
   });
 
   it("finishes an active upload for its original job without updating the new job", async () => {

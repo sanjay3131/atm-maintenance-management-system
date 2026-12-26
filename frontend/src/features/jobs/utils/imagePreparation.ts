@@ -1,8 +1,10 @@
-const DEFAULT_MAX_DIMENSION = 1920;
-const DEFAULT_TARGET_SIZE = 1.5 * 1024 * 1024;
+const DEFAULT_MAX_DIMENSION = 8192;
+const DEFAULT_TARGET_SIZE = Math.floor(4.8 * 1024 * 1024);
 const DEFAULT_MIN_QUALITY = 0.6;
-const DEFAULT_INITIAL_QUALITY = 0.86;
+const DEFAULT_INITIAL_QUALITY = 0.95;
 const DEFAULT_MIN_DIMENSION = 640;
+const QUALITY_STEP = 0.05;
+const DIMENSION_SCALE = 0.85;
 const JPEG_TYPE = "image/jpeg";
 const SUPPORTED_TYPES = new Set([
   "image/jpeg",
@@ -80,38 +82,53 @@ function getOutputName(file: File) {
   return `${baseName}.jpg`;
 }
 
-function renderBlob(
+async function renderBlob(
   source: ImageSource,
   dimensions: { width: number; height: number },
   quality: number,
   environment: ImagePreparationEnvironment,
+  signal?: AbortSignal,
 ) {
   const canvas = environment.createCanvas();
-  canvas.width = dimensions.width;
-  canvas.height = dimensions.height;
-  const context = canvas.getContext("2d");
-  if (!context) {
-    throw new ImagePreparationError("This browser cannot prepare images.");
-  }
+  try {
+    canvas.width = dimensions.width;
+    canvas.height = dimensions.height;
+    const context = canvas.getContext("2d");
+    if (!context) {
+      throw new ImagePreparationError("This browser cannot prepare images.");
+    }
 
-  context.drawImage(
-    source as CanvasImageSource,
-    0,
-    0,
-    dimensions.width,
-    dimensions.height,
-  );
-
-  return new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob(
-      (blob) => {
-        if (blob) resolve(blob);
-        else reject(new ImagePreparationError("Image compression failed."));
-      },
-      JPEG_TYPE,
-      quality,
+    context.fillStyle = "#fff";
+    context.fillRect(0, 0, dimensions.width, dimensions.height);
+    context.drawImage(
+      source as CanvasImageSource,
+      0,
+      0,
+      dimensions.width,
+      dimensions.height,
     );
-  });
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(
+        (result) => {
+          if (!result || result.type !== JPEG_TYPE) {
+            reject(new ImagePreparationError("Image compression failed."));
+          } else {
+            resolve(result);
+          }
+        },
+        JPEG_TYPE,
+        quality,
+      );
+    });
+    throwIfAborted(signal);
+    return blob;
+  } catch (error) {
+    if (error instanceof ImagePreparationError) throw error;
+    throw new ImagePreparationError("Image compression failed.");
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
 }
 
 async function loadImage(
@@ -127,7 +144,7 @@ async function loadImage(
         imageOrientation: "from-image",
       });
     } catch {
-      // Some browsers expose createImageBitmap but cannot decode every image.
+      throwIfAborted(signal);
     }
   }
 
@@ -138,12 +155,19 @@ async function loadImage(
   const image = environment.createImage();
   const objectUrl = environment.createObjectURL(file);
   try {
-    return await new Promise<ImageSource>((resolve, reject) => {
-      image.onload = () => resolve(image);
+    await new Promise<void>((resolve, reject) => {
+      image.onload = () => resolve();
       image.onerror = () =>
         reject(new ImagePreparationError("The selected image is corrupt."));
       image.src = objectUrl;
     });
+    return {
+      width: image.naturalWidth || image.width,
+      height: image.naturalHeight || image.height,
+      close: () => {
+        image.src = "";
+      },
+    };
   } finally {
     environment.revokeObjectURL(objectUrl);
   }
@@ -167,32 +191,38 @@ async function encodePreparedImage(
     options.maxDimension,
   );
   let quality = options.initialQuality;
-  let blob = await renderBlob(source, dimensions, quality, environment);
+  let blob = await renderBlob(source, dimensions, quality, environment, signal);
 
-  while (blob.size > options.targetSize && quality > options.minQuality) {
+  while (blob.size > options.targetSize) {
     throwIfAborted(signal);
-    quality = Math.max(options.minQuality, quality - 0.08);
-    blob = await renderBlob(source, dimensions, quality, environment);
-  }
-
-  while (
-    blob.size > options.targetSize &&
-    Math.max(dimensions.width, dimensions.height) > options.minDimension
-  ) {
-    throwIfAborted(signal);
-    const nextMaxDimension = Math.max(
-      options.minDimension,
-      Math.round(Math.max(dimensions.width, dimensions.height) * 0.8),
-    );
-    dimensions = getScaledDimensions(
-      source.width,
-      source.height,
-      nextMaxDimension,
-    );
-    blob = await renderBlob(source, dimensions, quality, environment);
+    if (quality > options.minQuality) {
+      quality = Math.max(options.minQuality, quality - QUALITY_STEP);
+    } else if (Math.max(dimensions.width, dimensions.height) > options.minDimension) {
+      const nextMaxDimension = Math.max(
+        options.minDimension,
+        Math.floor(Math.max(dimensions.width, dimensions.height) * DIMENSION_SCALE),
+      );
+      if (nextMaxDimension >= Math.max(dimensions.width, dimensions.height)) {
+        break;
+      }
+      dimensions = getScaledDimensions(
+        source.width,
+        source.height,
+        nextMaxDimension,
+      );
+      quality = options.initialQuality;
+    } else {
+      break;
+    }
+    blob = await renderBlob(source, dimensions, quality, environment, signal);
   }
 
   throwIfAborted(signal);
+  if (blob.size > options.targetSize) {
+    throw new ImagePreparationError(
+      "The image could not be reduced below the upload size limit.",
+    );
+  }
   return new File([blob], getOutputName(file), {
     type: JPEG_TYPE,
     lastModified: file.lastModified,
@@ -218,8 +248,14 @@ export async function prepareImageForUpload(
     minDimension: options.minDimension ?? DEFAULT_MIN_DIMENSION,
   };
   if (
+    !Number.isFinite(resolvedOptions.maxDimension) ||
+    !Number.isFinite(resolvedOptions.targetSize) ||
+    !Number.isFinite(resolvedOptions.initialQuality) ||
+    !Number.isFinite(resolvedOptions.minQuality) ||
+    !Number.isFinite(resolvedOptions.minDimension) ||
     resolvedOptions.maxDimension <= 0 ||
     resolvedOptions.targetSize <= 0 ||
+    resolvedOptions.minDimension <= 0 ||
     resolvedOptions.minQuality <= 0 ||
     resolvedOptions.initialQuality > 1 ||
     resolvedOptions.minQuality > resolvedOptions.initialQuality
@@ -231,6 +267,24 @@ export async function prepareImageForUpload(
   try {
     source = await loadImage(file, environment, options.signal);
     throwIfAborted(options.signal);
+    if (
+      !Number.isFinite(source.width) ||
+      !Number.isFinite(source.height) ||
+      source.width <= 0 ||
+      source.height <= 0
+    ) {
+      throw new ImagePreparationError("The selected image is corrupt.");
+    }
+
+    const needsDimensionLimit =
+      Math.max(source.width, source.height) > resolvedOptions.maxDimension;
+    if (
+      file.size <= resolvedOptions.targetSize &&
+      options.maxDimension === undefined &&
+      !needsDimensionLimit
+    ) {
+      return file;
+    }
     return await encodePreparedImage(
       source,
       file,
