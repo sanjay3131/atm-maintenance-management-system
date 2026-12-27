@@ -32,6 +32,7 @@ import {
 } from "@/features/atms/hooks/useATMLocationRequests";
 import { getATMDisplayId } from "@/features/atms/atmDisplay.utils";
 import type { ATMEmployee, ATMStatus } from "@/features/atms/types/atm.types";
+import EmployeeAvatar from "@/features/employees/components/EmployeeAvatar";
 
 const NOT_AVAILABLE = "Not available";
 const NOT_ASSIGNED = "not-assigned";
@@ -69,46 +70,22 @@ function getEmployeeName(employee: ATMEmployee) {
   return name || NOT_AVAILABLE;
 }
 
-function getEmployeeInitials(employee: ATMEmployee) {
-  const name = getEmployeeName(employee);
-  if (name === NOT_AVAILABLE) return "?";
-
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "?";
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return parts
-    .map((part) => part.charAt(0))
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
-}
-
 function AssignedEmployeeAvatar({
   employee,
 }: {
   employee: ATMEmployee | string;
 }) {
-  const [imageFailed, setImageFailed] = useState(false);
   const avatarUrl =
     typeof employee === "string" ? null : employee.userId?.avatar?.url;
-  const initials =
-    typeof employee === "string" ? "?" : getEmployeeInitials(employee);
-
+  const resolvedName =
+    typeof employee === "string" ? "?" : getEmployeeName(employee);
+  const name = resolvedName === NOT_AVAILABLE ? "?" : resolvedName;
   return (
-    <span
-      aria-hidden="true"
-      className="relative inline-flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary/10 text-xs font-semibold text-primary"
-    >
-      {initials}
-      {avatarUrl && !imageFailed && (
-        <img
-          src={avatarUrl}
-          alt=""
-          className="absolute inset-0 size-full object-cover"
-          onError={() => setImageFailed(true)}
-        />
-      )}
-    </span>
+    <EmployeeAvatar
+      name={name}
+      avatarUrl={avatarUrl}
+      className="size-9 bg-primary/10 text-xs text-primary"
+    />
   );
 }
 

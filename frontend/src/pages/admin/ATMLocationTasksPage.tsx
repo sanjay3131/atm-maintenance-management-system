@@ -30,7 +30,6 @@ import {
   filterATMLocationTaskInventory,
   getATMReferenceId,
   getEmployeeDisplayName,
-  getEmployeeInitials,
   getBulkATMLocationTaskErrorMessage,
   getATMLocationTaskRequestId,
   getLocationTaskActionErrorMessage,
@@ -53,6 +52,7 @@ import type {
 } from "@/features/atms/types/atm-location-task.types";
 import type { ATM } from "@/features/atms/types/atm.types";
 import { useEmployees } from "@/features/employees/hooks/useEmployees";
+import EmployeeAvatar from "@/features/employees/components/EmployeeAvatar";
 import type { Employee } from "@/services/employee.service";
 import { useBranches } from "@/features/branches/hooks/useBranches";
 import type { Branch } from "@/features/branches/types/branch.types";
@@ -113,27 +113,6 @@ function FieldLabel({ children }: { children: ReactNode }) {
 
 const inputClass =
   "h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/40 disabled:opacity-60";
-
-function EmployeeAvatar({ employee }: { employee: Employee }) {
-  const [imageFailed, setImageFailed] = useState(false);
-  const avatarUrl = employee.userId?.avatar?.url;
-  return (
-    <span
-      aria-hidden="true"
-      className="relative inline-flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-full border bg-muted text-xs font-semibold text-muted-foreground"
-    >
-      {getEmployeeInitials(employee)}
-      {avatarUrl && !imageFailed && (
-        <img
-          src={avatarUrl}
-          alt=""
-          className="absolute inset-0 size-full object-cover"
-          onError={() => setImageFailed(true)}
-        />
-      )}
-    </span>
-  );
-}
 
 function EmployeePicker({
   employees,
@@ -259,7 +238,11 @@ function EmployeePicker({
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => chooseEmployee(employee)}
                 >
-                  <EmployeeAvatar employee={employee} />
+                  <EmployeeAvatar
+                    name={getEmployeeDisplayName(employee)}
+                    avatarUrl={employee.userId?.avatar?.url}
+                    className="size-9 text-xs"
+                  />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium">
                       {employee.employeeCode} ·{" "}

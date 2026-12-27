@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatWorkedDuration } from "@/features/attendance/attendance.utils";
 import { useEmployeeAttendanceCalendar } from "@/features/attendance/hooks/useEmployeeAttendanceCalendar";
+import EmployeeWorkHistoryPanel from "./EmployeeWorkHistoryPanel";
 import type {
   AttendanceCalendarDay,
   AttendanceCalendarStatus,
@@ -284,6 +285,11 @@ export default function EmployeeAttendanceCalendar({
               </dl>
             </>
           )}
+          <EmployeeWorkHistoryPanel
+            key={`${employeeId}:${selectedDate}`}
+            employeeId={employeeId}
+            date={selectedDate}
+          />
         </section>
       </CardContent>
     </Card>

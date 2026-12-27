@@ -8,7 +8,6 @@ import {
   Clock3,
   MapPin,
   RefreshCw,
-  UserRound,
 } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
@@ -22,6 +21,7 @@ import {
 import { formatWorkedDuration } from "@/features/attendance/attendance.utils";
 import { getATMDisplayId } from "@/features/atms/atmDisplay.utils";
 import { SkeletonBlock } from "@/features/dashboard/components/DashboardSkeleton";
+import EmployeeAvatar from "@/features/employees/components/EmployeeAvatar";
 import { useSupervisorEmployeeDetails } from "@/features/supervisor/hooks/useSupervisorEmployeeDetails";
 import {
   formatAcSubType,
@@ -509,9 +509,11 @@ export default function SupervisorEmployeeDetailsPage() {
         <CardContent className="p-4 sm:p-6">
           <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
             <div className="flex min-w-0 items-start gap-4">
-              <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-blue-50 text-blue-800">
-                <UserRound className="size-6" aria-hidden="true" />
-              </span>
+              <EmployeeAvatar
+                name={employeeName}
+                avatarUrl={employee.avatarUrl}
+                className="size-12 rounded-2xl"
+              />
               <div className="min-w-0">
                 <p className="text-xs font-semibold uppercase tracking-[0.14em] text-teal-700">
                   Employee profile

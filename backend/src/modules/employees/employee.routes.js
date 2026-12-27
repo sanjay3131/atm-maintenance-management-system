@@ -3,8 +3,11 @@ import {
   assignAtms,
   assignDistricts,
   createEmployee,
+  getEmployeeAssignedATMs,
   getEmployeeOptions,
   getMyEmployeeProfile,
+  removeEmployeeProfilePhoto,
+  setEmployeeProfilePhoto,
   updateEmployee,
   viewAllEmployees,
   viewEmployeeById,
@@ -14,6 +17,8 @@ import {
   assignDistrictsSchema,
   createEmployeeSchema,
   employeeOptionsQuerySchema,
+  employeeAssignedATMsQuerySchema,
+  employeeWorkHistoryQuerySchema,
   employeeIdParamsSchema,
   employeeUserIdParamsSchema,
   updateEmployeeSchema,
@@ -22,8 +27,27 @@ import {
 import { verifyAccessToken } from "../../middlewares/auth.middleware.js";
 import { authorizeRoles } from "../../middlewares/role.middleware.js";
 import { validateRequest as validateQuery } from "../../middlewares/validate.middleware.js";
+import { upload } from "../../config/multer.js";
+import { getEmployeeWorkHistory } from "./employeeWorkHistory.controller.js";
 
 const router = express.Router();
+
+router.put(
+  "/profile-photo/:userId",
+  verifyAccessToken,
+  authorizeRoles("admin", "superAdmin"),
+  validateRequest(employeeUserIdParamsSchema, "params"),
+  upload.single("photo"),
+  setEmployeeProfilePhoto,
+);
+
+router.delete(
+  "/profile-photo/:userId",
+  verifyAccessToken,
+  authorizeRoles("admin", "superAdmin"),
+  validateRequest(employeeUserIdParamsSchema, "params"),
+  removeEmployeeProfilePhoto,
+);
 
 // create employee
 router.post(
@@ -59,6 +83,24 @@ router.get(
   authorizeRoles("admin", "superAdmin"),
   validateQuery(employeeOptionsQuerySchema, "query"),
   getEmployeeOptions,
+);
+
+router.get(
+  "/:employeeId/atms",
+  verifyAccessToken,
+  authorizeRoles("admin", "superAdmin"),
+  validateRequest(employeeIdParamsSchema, "params"),
+  validateQuery(employeeAssignedATMsQuerySchema, "query"),
+  getEmployeeAssignedATMs,
+);
+
+router.get(
+  "/:employeeId/work-history",
+  verifyAccessToken,
+  authorizeRoles("admin", "superAdmin"),
+  validateRequest(employeeIdParamsSchema, "params"),
+  validateQuery(employeeWorkHistoryQuerySchema, "query"),
+  getEmployeeWorkHistory,
 );
 
 // view employee by id

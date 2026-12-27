@@ -17,6 +17,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useAuth } from "@/features/auth/auth-context";
+import EmployeeAvatar from "@/features/employees/components/EmployeeAvatar";
+import { useMyEmployeeProfile } from "@/features/employees/hooks/useMyEmployeeProfile";
 import { useMyJobs } from "@/features/jobs/hooks/useMyJobs";
 import type {
   JobPriority,
@@ -118,15 +120,6 @@ function JobsSkeleton({ label }: { label: string }) {
   );
 }
 
-function getEmployeeInitials(firstName?: string, lastName?: string) {
-  return [firstName, lastName]
-    .filter((name): name is string => Boolean(name?.trim()))
-    .map((name) => Array.from(name.trim())[0] ?? "")
-    .join("")
-    .slice(0, 2)
-    .toLocaleUpperCase();
-}
-
 function getEmployeeGreetingKey(hour: number) {
   if (hour < 12) return "Good morning, {name}" as const;
   if (hour < 18) return "Good afternoon, {name}" as const;
@@ -135,12 +128,14 @@ function getEmployeeGreetingKey(hour: number) {
 
 function JobsPageHeader({
   firstName,
-  initials,
+  avatarName,
+  avatarUrl,
   assignedJobCount,
   language,
 }: {
   firstName: string;
-  initials: string;
+  avatarName: string;
+  avatarUrl?: string | null;
   assignedJobCount?: number;
   language: "ta" | "en";
 }) {
@@ -171,14 +166,11 @@ function JobsPageHeader({
             })}
           </p>
         )}
-        {initials && (
-          <span
-            aria-hidden="true"
-            className="inline-flex size-11 shrink-0 items-center justify-center rounded-full bg-slate-950 text-sm font-semibold text-white dark:bg-slate-200 dark:text-slate-950"
-          >
-            {initials}
-          </span>
-        )}
+        <EmployeeAvatar
+          name={avatarName || firstName || "Employee"}
+          avatarUrl={avatarUrl}
+          className="size-11 border-slate-950 bg-slate-950 text-sm text-white dark:border-slate-200 dark:bg-slate-200 dark:text-slate-950"
+        />
       </div>
     </header>
   );
@@ -188,6 +180,7 @@ export default function EmployeeJobsPage() {
   const navigate = useNavigate();
   const { t, language } = useEmployeeLanguage();
   const { user } = useAuth();
+  const profileQuery = useMyEmployeeProfile();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedStatus = searchParams.get("status");
   const parsedStatus = parseEmployeeJobStatusFilter(requestedStatus);
@@ -217,11 +210,14 @@ export default function EmployeeJobsPage() {
     0,
   );
   const firstName = user?.firstName.trim() ?? "";
-  const initials = getEmployeeInitials(user?.firstName, user?.lastName);
+  const avatarName = [user?.firstName, user?.lastName]
+    .filter((name): name is string => Boolean(name?.trim()))
+    .join(" ");
   const pageHeader = (
     <JobsPageHeader
       firstName={firstName}
-      initials={initials}
+      avatarName={avatarName}
+      avatarUrl={profileQuery.data?.user?.avatar}
       assignedJobCount={data ? assignedJobCount : undefined}
       language={language}
     />

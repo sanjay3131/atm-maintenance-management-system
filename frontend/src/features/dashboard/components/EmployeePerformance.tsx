@@ -9,6 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useEmployeePerformanceDetails } from "@/features/dashboard/hooks/useEmployeePerformanceDetails";
 import { useEmployeePerformance } from "@/features/dashboard/hooks/useEmployeePerformance";
 import { useEmployees } from "@/features/employees/hooks/useEmployees";
+import EmployeeAvatar from "@/features/employees/components/EmployeeAvatar";
 import { useAllRegionsByDistrict } from "@/features/users/hooks/useAllRegionsByDistrict";
 import { useDistricts } from "@/features/users/hooks/useDistricts";
 import type {
@@ -70,46 +71,6 @@ function employeeId(employee: Employee) {
 function getCompletionRate(completedJobs: number, totalJobs: number) {
   if (totalJobs <= 0) return 0;
   return (completedJobs / totalJobs) * 100;
-}
-
-function getInitials(name: string) {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (!parts.length) return "?";
-  if (parts.length === 1) return parts[0].slice(0, 2).toLocaleUpperCase();
-  return parts
-    .slice(0, 2)
-    .map((part) => part[0])
-    .join("")
-    .toLocaleUpperCase();
-}
-
-function EmployeeAvatar({
-  name,
-  avatarUrl,
-  className = "size-10",
-}: {
-  name: string;
-  avatarUrl?: string | null;
-  className?: string;
-}) {
-  const [imageFailed, setImageFailed] = useState(false);
-
-  return (
-    <span
-      aria-hidden="true"
-      className={`relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full border border-border bg-muted font-semibold text-muted-foreground ${className}`}
-    >
-      {getInitials(name)}
-      {avatarUrl && !imageFailed && (
-        <img
-          src={avatarUrl}
-          alt=""
-          className="absolute inset-0 size-full object-cover"
-          onError={() => setImageFailed(true)}
-        />
-      )}
-    </span>
-  );
 }
 
 function CompletionIndicator({ rate }: { rate: number | null }) {

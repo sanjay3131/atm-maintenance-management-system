@@ -23,6 +23,7 @@ import {
   useSetAttendanceStatusOverride,
 } from "@/features/attendance/hooks/useAdminAttendance";
 import { formatWorkedDuration } from "@/features/attendance/attendance.utils";
+import EmployeeAvatar from "@/features/employees/components/EmployeeAvatar";
 import type {
   AdminAttendanceDashboardRecord,
   AdminAttendanceStatus,
@@ -65,15 +66,6 @@ function formatBusinessTime(value: string | null) {
     dateStyle: "medium",
     timeStyle: "short",
   }).format(parsed);
-}
-
-function getInitials(name: string) {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0 || name === "Unknown employee") return "?";
-  return parts
-    .slice(0, 2)
-    .map((part) => part.charAt(0).toLocaleUpperCase())
-    .join("");
 }
 
 function getStatusLabel(status: AdminAttendanceStatus) {
@@ -130,22 +122,11 @@ function SummaryCard({
 function Avatar({ record }: { record: AdminAttendanceDashboardRecord }) {
   const { name, avatarUrl } = record.employee;
   return (
-    <div
-      className="relative flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted text-xs font-semibold text-muted-foreground"
-      aria-label={`${name} profile`}
-    >
-      <span aria-hidden="true">{getInitials(name)}</span>
-      {avatarUrl && (
-        <img
-          src={avatarUrl}
-          alt=""
-          className="absolute inset-0 size-full object-cover"
-          onError={(event) => {
-            event.currentTarget.style.display = "none";
-          }}
-        />
-      )}
-    </div>
+    <EmployeeAvatar
+      name={name}
+      avatarUrl={avatarUrl}
+      className="size-10 text-xs"
+    />
   );
 }
 

@@ -1,3 +1,9 @@
+import type { EmployeeProfileFormValues } from "@/features/employees/employeeProfile.schema";
+import type {
+  EmployeeInsuranceDetails,
+  EmployeePersonalDetails,
+} from "@/services/employee.service";
+
 export type UserRole = "employee" | "supervisor" | "customer";
 
 export type EmploymentType = "full-time" | "part-time" | "contract";
@@ -20,7 +26,16 @@ export interface EmployeeDetailsForm {
   regionIds: string[];
   supervisorId: string | null;
   salary?: number;
+  profile: EmployeeProfileFormValues;
+  profilePhoto: File | null;
+  personalDetails?: EmployeePersonalDetails | null;
+  insuranceDetails?: EmployeeInsuranceDetails | null;
 }
+
+export type EmployeeWizardPayload = Omit<
+  EmployeeDetailsForm,
+  "profile" | "profilePhoto"
+>;
 
 export interface CustomerDetailsForm {
   customerName: string;
@@ -34,6 +49,6 @@ export interface CustomerDetailsForm {
 export interface CreateUserFormData {
   user: UserDetailsForm;
   role: UserRole | "";
-  employee?: EmployeeDetailsForm;
+  employee?: EmployeeWizardPayload;
   customer?: CustomerDetailsForm;
 }

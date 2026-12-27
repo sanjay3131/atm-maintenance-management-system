@@ -17,6 +17,7 @@ import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { SkeletonBlock } from "@/features/dashboard/components/DashboardSkeleton";
 import { useMyAMC } from "@/features/amc/hooks/useMyAMC";
+import EmployeeAvatar from "@/features/employees/components/EmployeeAvatar";
 import { useMyEmployeeProfile } from "@/features/employees/hooks/useMyEmployeeProfile";
 import { useMyJobPerformance } from "@/features/jobs/hooks/useMyJobPerformance";
 import type { AMCStatus } from "@/services/amc.service";
@@ -204,7 +205,13 @@ function EmployeeDashboardPage() {
       )}`}
     >
       <header className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0 flex-1">
+        <div className="flex min-w-0 flex-1 items-start gap-3 sm:items-center">
+          <EmployeeAvatar
+            name={employeeName || "Employee"}
+            avatarUrl={profile?.user?.avatar}
+            className="size-12"
+          />
+          <div className="min-w-0 flex-1">
           <div className="min-w-0">
             <h1
               className={`min-w-0 break-words text-xl font-semibold tracking-tight sm:text-2xl ${employeeLanguageClasses(language, "", "leading-7")}`}
@@ -213,6 +220,7 @@ function EmployeeDashboardPage() {
                 ? t("Welcome, {name}", { name: employeeName })
                 : t("Employee portal")}
             </h1>
+            </div>
           </div>
           {profileQuery.isLoading ? (
             <p className="mt-1 text-sm text-muted-foreground" role="status">

@@ -2,6 +2,32 @@ import mongoose from "mongoose";
 import { EMPLOYEE_USER_ID_INDEX } from "./employeeUserIdIndex.js";
 import { isExitDateOnOrAfterJoiningDate } from "./employeeDates.js";
 
+const personalDetailsSchema = new mongoose.Schema(
+  {
+    dateOfBirth: Date,
+    bloodGroup: {
+      type: String,
+      enum: ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"],
+    },
+    emergencyContactNumber: { type: String, trim: true, maxlength: 32 },
+    familyContactNumber: { type: String, trim: true, maxlength: 32 },
+  },
+  { _id: false },
+);
+
+const insuranceDetailsSchema = new mongoose.Schema(
+  {
+    insuranceCompany: { type: String, trim: true, maxlength: 150 },
+    policyNumber: { type: String, trim: true, maxlength: 100 },
+    sumInsured: { type: Number, min: 0 },
+    premiumAmount: { type: Number, min: 0 },
+    policyFromDate: Date,
+    policyToDate: Date,
+    policyLastDate: Date,
+  },
+  { _id: false },
+);
+
 const employeeSchema = new mongoose.Schema(
   {
     userId: {
@@ -79,6 +105,14 @@ const employeeSchema = new mongoose.Schema(
     vehicleUsageRevision: { type: Number, min: 0, default: 0, select: false },
     salary: {
       type: Number,
+    },
+    personalDetails: {
+      type: personalDetailsSchema,
+      select: false,
+    },
+    insuranceDetails: {
+      type: insuranceDetailsSchema,
+      select: false,
     },
   },
   {

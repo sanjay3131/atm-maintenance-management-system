@@ -607,6 +607,8 @@ const createUserForRole = async (
         regionIds: employee.regionIds,
         supervisorId,
         salary: employee.salary,
+        personalDetails: employee.personalDetails,
+        insuranceDetails: employee.insuranceDetails,
         createdBy: req.user._id,
       };
 

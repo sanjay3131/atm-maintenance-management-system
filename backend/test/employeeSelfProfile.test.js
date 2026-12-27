@@ -85,6 +85,8 @@ test("employee self-profile resolves the authenticated User to a safe readable E
     employmentType: "full-time",
     status: "active",
     salary: 999999,
+    personalDetails: { bloodGroup: "O+" },
+    insuranceDetails: { policyNumber: "POLICY-SECRET" },
     supervisorId,
     createdBy: supervisorId,
     districtIds: [
@@ -151,6 +153,7 @@ test("employee self-profile resolves the authenticated User to a safe readable E
         lastName: "Patel",
         email: "asha@example.test",
         phoneNumber: "5550100",
+        avatar: null,
       });
       assert.deepEqual(body.data.districts, [
         {
@@ -172,6 +175,7 @@ test("employee self-profile resolves the authenticated User to a safe readable E
       assert.deepEqual(body.data.assignedAtms, [
         {
           atmId: "ATM0042",
+          clientAtmId: null,
           locationName: "Central Branch",
           status: "ACTIVE",
           district: {
@@ -193,6 +197,9 @@ test("employee self-profile resolves the authenticated User to a safe readable E
         "999999",
         "must-not-leak",
         "salary",
+        "personalDetails",
+        "insuranceDetails",
+        "POLICY-SECRET",
         "supervisorId",
         "createdBy",
       ]) {
@@ -275,6 +282,8 @@ test("admin employee detail populates readable assignment names and preserves re
   const capture = {};
   const employee = {
     _id: employeeDocumentId,
+    personalDetails: { bloodGroup: "O+" },
+    insuranceDetails: { policyNumber: "POLICY-042" },
     userId: {
       _id: linkedUserId,
       firstName: "Asha",
@@ -300,6 +309,8 @@ test("admin employee detail populates readable assignment names and preserves re
     toObject() {
       return {
         _id: this._id,
+        personalDetails: this.personalDetails,
+        insuranceDetails: this.insuranceDetails,
         userId: this.userId,
         districtIds: this.districtIds,
         regionIds: this.regionIds,
@@ -319,6 +330,11 @@ test("admin employee detail populates readable assignment names and preserves re
     });
     assert.equal(status, 200);
     assert.equal(capture.id, employeeDocumentId);
+    assert.equal(
+      capture.select,
+      "+personalDetails +insuranceDetails",
+      "private profile fields are explicitly selected only for the admin detail view",
+    );
     assert.deepEqual(capture.populate, [
       ["userId", "firstName lastName email userType avatar"],
     ]);
@@ -330,7 +346,7 @@ test("admin employee detail populates readable assignment names and preserves re
     assert.deepEqual(capture.relationPopulate, [
       { path: "districtIds", select: "districtName" },
       { path: "regionIds", select: "name" },
-      { path: "assignedAtmIds", select: "atmId" },
+      { path: "assignedAtmIds", select: "atmId clientAtmId" },
       {
         path: "supervisorId",
         select: "firstName lastName email userType",
@@ -347,7 +363,13 @@ test("admin employee detail populates readable assignment names and preserves re
       null,
     ]);
     assert.deepEqual(body.data.regions, [{ name: "Central Region" }]);
-    assert.deepEqual(body.data.assignedAtms, [{ atmId: "ATM0042" }]);
+    assert.deepEqual(body.data.assignedAtms, [
+      { atmId: "ATM0042", clientAtmId: null },
+    ]);
+    assert.deepEqual(body.data.personalDetails, { bloodGroup: "O+" });
+    assert.deepEqual(body.data.insuranceDetails, {
+      policyNumber: "POLICY-042",
+    });
   } finally {
     Employee.findById = originalFindById;
   }

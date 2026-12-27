@@ -39,6 +39,7 @@ const employeeDto = ({ employee, user }) => ({
   firstName: user.firstName,
   lastName: user.lastName,
   name: safeName(user),
+  avatarUrl: user.avatar?.url ?? null,
   email: user.email,
   phoneNumber: user.phoneNumber,
 });

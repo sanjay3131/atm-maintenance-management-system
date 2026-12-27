@@ -23,7 +23,7 @@ export const getCurrentSupervisedEmployees = async (supervisorId) => {
   const users = await User.find({
     _id: { $in: userIds },
     userType: "employee",
-  }).select("_id firstName lastName email phoneNumber status");
+  }).select("_id firstName lastName email phoneNumber status avatar");
   const usersById = new Map(users.map((user) => [toId(user._id), user]));
 
   return employees
@@ -53,7 +53,7 @@ export const requireCurrentSupervisedEmployee = async (
     throw new ApiError(404, "Employee not found");
   }
   const user = await User.findOne({ _id: userId, userType: "employee" }).select(
-    "_id firstName lastName email phoneNumber status",
+    "_id firstName lastName email phoneNumber status avatar",
   );
   if (!user) throw new ApiError(404, "Employee not found");
 

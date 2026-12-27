@@ -23,6 +23,112 @@ import { resolveSupervisorId } from "./employeeSupervisor.service.js";
 import { throwEmployeeUserIdConflict } from "./employeeUserIdIndex.js";
 import VehicleDailyMileage from "../vehicles/vehicleDailyMileage.model.js";
 import VehicleUsageSession from "../vehicles/vehicleUsageSession.model.js";
+import cloudinary from "../../config/cloudinary.js";
+
+const EMPLOYEE_PROFILE_PHOTO_FOLDER = "atm-management/employee-profiles";
+
+const uploadEmployeeProfilePhoto = (buffer) =>
+  new Promise((resolve, reject) => {
+    const stream = cloudinary.uploader.upload_stream(
+      { folder: EMPLOYEE_PROFILE_PHOTO_FOLDER, resource_type: "image" },
+      (error, result) => {
+        if (error) {
+          reject(error);
+          return;
+        }
+        if (!result?.secure_url || !result.public_id) {
+          reject(new Error("Cloudinary did not return a profile photo asset"));
+          return;
+        }
+        resolve({ url: result.secure_url, publicId: result.public_id });
+      },
+    );
+    stream.end(buffer);
+  });
+
+const removeEmployeeProfileAsset = async (publicId) => {
+  if (!publicId?.startsWith(`${EMPLOYEE_PROFILE_PHOTO_FOLDER}/`)) return false;
+  const result = await cloudinary.uploader.destroy(publicId, {
+    resource_type: "image",
+  });
+  return result.result === "ok" || result.result === "not found";
+};
+
+export const setEmployeeProfilePhoto = asyncHandler(async (req, res) => {
+  const user = await User.findOne({
+    _id: req.params.userId,
+    userType: "employee",
+  });
+  if (!user || !(await Employee.exists({ userId: user._id }))) {
+    throw new ApiError(404, "Employee not found");
+  }
+  if (!req.file) throw new ApiError(400, "A profile photo is required");
+
+  const nextAvatar = await uploadEmployeeProfilePhoto(req.file.buffer);
+  const previousPublicId = user.avatar?.publicId;
+  try {
+    user.avatar = nextAvatar;
+    await user.save();
+  } catch (error) {
+    await cloudinary.uploader.destroy(nextAvatar.publicId, {
+      resource_type: "image",
+    });
+    throw error;
+  }
+
+  let cleanupPending = false;
+  if (previousPublicId && previousPublicId !== nextAvatar.publicId) {
+    try {
+      cleanupPending = !(await removeEmployeeProfileAsset(previousPublicId));
+    } catch (error) {
+      cleanupPending = true;
+      console.error(
+        "[Employee profile photo] Previous photo cleanup failed:",
+        error,
+      );
+    }
+  }
+
+  return res.status(200).json(
+    new ApiResponse(
+      200,
+      { avatar: nextAvatar, cleanupPending },
+      "Employee profile photo updated",
+    ),
+  );
+});
+
+export const removeEmployeeProfilePhoto = asyncHandler(async (req, res) => {
+  const user = await User.findOne({
+    _id: req.params.userId,
+    userType: "employee",
+  });
+  if (!user || !(await Employee.exists({ userId: user._id }))) {
+    throw new ApiError(404, "Employee not found");
+  }
+
+  const previousPublicId = user.avatar?.publicId;
+  user.avatar = undefined;
+  await user.save();
+
+  let cleanupPending = false;
+  if (previousPublicId) {
+    try {
+      cleanupPending = !(await removeEmployeeProfileAsset(previousPublicId));
+    } catch (error) {
+      cleanupPending = true;
+      console.error("[Employee profile photo] Photo cleanup failed:", error);
+    }
+  }
+
+  return res.status(200).json(
+    new ApiResponse(
+      200,
+      { avatar: null, cleanupPending },
+      "Employee profile photo removed",
+    ),
+  );
+});
 
 export const createEmployee = asyncHandler(async (req, res) => {
   const isAdmin =
@@ -87,6 +193,8 @@ export const createEmployee = asyncHandler(async (req, res) => {
     assignedAtmIds,
     supervisorId,
     salary,
+    personalDetails,
+    insuranceDetails,
   } = req.body;
   const resolvedSupervisorId = await resolveSupervisorId(supervisorId);
   const uniqueAssignedAtmIds = [...new Set((assignedAtmIds || []).map(String))];
@@ -105,6 +213,8 @@ export const createEmployee = asyncHandler(async (req, res) => {
     assignedAtmIds: [],
     supervisorId: resolvedSupervisorId,
     salary,
+    personalDetails,
+    insuranceDetails,
     createdBy: req.user._id,
   };
   let newEmployee;
@@ -241,7 +351,9 @@ export const updateEmployee = asyncHandler(async (req, res) => {
     await employee.save();
   }
 
-  await employee.populate("userId", "firstName lastName email userType");
+  employee = await Employee.findById(employee._id)
+    .select("+personalDetails +insuranceDetails")
+    .populate("userId", "firstName lastName email userType avatar");
   return res
     .status(200)
     .json(new ApiResponse(200, employee, "Employee updated successfully"));
@@ -252,7 +364,9 @@ export const updateEmployee = asyncHandler(async (req, res) => {
 export const viewEmployeeById = asyncHandler(async (req, res) => {
   const { employeeId } = req.params;
 
-  const employee = await Employee.findById(employeeId).populate(
+  const employee = await Employee.findById(employeeId)
+    .select("+personalDetails +insuranceDetails")
+    .populate(
     "userId",
     "firstName lastName email userType avatar",
   );
@@ -312,12 +426,53 @@ export const viewEmployeeById = asyncHandler(async (req, res) => {
     );
 });
 
+export const getEmployeeAssignedATMs = asyncHandler(async (req, res) => {
+  const { employeeId } = req.params;
+  const { page, limit } = req.validatedQuery;
+  const employee = await Employee.findById(employeeId).select("_id");
+  if (!employee) throw new ApiError(404, "Employee not found");
+
+  const filter = {
+    assignedEmployeeId: employee._id,
+    isDeleted: false,
+  };
+  const [total, atms] = await Promise.all([
+    ATM.countDocuments(filter),
+    ATM.find(filter)
+      .select(
+        "atmId clientAtmId locationName city address bankId districtId regionId status locationConfigured assignedEmployeeId",
+      )
+      .sort({ atmId: 1, _id: 1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .populate("bankId", "bankName")
+      .populate("districtId", "districtName")
+      .populate("regionId", "name"),
+  ]);
+
+  return res.status(200).json(
+    new ApiResponse(
+      200,
+      {
+        atms,
+        pagination: {
+          page,
+          limit,
+          total,
+          totalPages: Math.ceil(total / limit),
+        },
+      },
+      "Assigned ATMs retrieved successfully",
+    ),
+  );
+});
+
 export const getMyEmployeeProfile = asyncHandler(async (req, res) => {
   const employee = await Employee.findOne({ userId: req.user._id })
     .select(
       "userId employeeCode designation department joiningDate employmentType status districtIds regionIds assignedAtmIds",
     )
-    .populate("userId", "firstName lastName email phoneNumber")
+    .populate("userId", "firstName lastName email phoneNumber avatar")
     .populate("districtIds", "districtName pinCode state")
     .populate({
       path: "regionIds",
@@ -368,6 +523,7 @@ export const getMyEmployeeProfile = asyncHandler(async (req, res) => {
           lastName: employee.userId.lastName,
           email: employee.userId.email,
           phoneNumber: employee.userId.phoneNumber,
+          avatar: employee.userId.avatar?.url ?? null,
         }
       : null,
     districts: (employee.districtIds ?? [])
@@ -706,10 +862,11 @@ export const viewAllEmployees = asyncHandler(async (req, res) => {
     );
   }
 
-  const employees = await Employee.find().populate(
-    "userId",
-    "firstName lastName email userType status avatar",
-  );
+  const employees = await Employee.find()
+    .select(
+      "userId employeeCode designation department joiningDate effectiveExitDate employmentType status districtIds assignedAtmIds regionIds supervisorId salary createdAt updatedAt",
+    )
+    .populate("userId", "firstName lastName email userType status avatar");
 
   return res
     .status(200)

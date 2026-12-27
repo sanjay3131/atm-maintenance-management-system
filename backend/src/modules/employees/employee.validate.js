@@ -3,9 +3,14 @@ import ApiError from "../../utils/ApiError.js";
 import asyncHandler from "../../utils/asyncHandler.js";
 import {
   effectiveExitDateSchema,
+  isValidDateOnly,
   isExitDateOnOrAfterJoiningDate,
   joiningDateSchema,
 } from "./employeeDates.js";
+import {
+  insuranceDetailsSchema,
+  personalDetailsSchema,
+} from "./employeeProfile.validation.js";
 
 const objectIdSchema = z
   .string()
@@ -39,6 +44,42 @@ export const employeeOptionsQuerySchema = z
     }
   });
 
+export const employeeAssignedATMsQuerySchema = z
+  .object({
+    page: positiveQueryInteger(1),
+    limit: positiveQueryInteger(20, 50),
+  })
+  .strict()
+  .superRefine(({ page, limit }, context) => {
+    if (!Number.isSafeInteger((page - 1) * limit)) {
+      context.addIssue({
+        code: "custom",
+        path: ["page"],
+        message: "Page offset is outside the supported range",
+      });
+    }
+  });
+
+export const employeeWorkHistoryQuerySchema = z
+  .object({
+    date: z
+      .string()
+      .refine(isValidDateOnly, "Date must be a valid YYYY-MM-DD date"),
+    category: z.enum(["jobs", "recurringMaintenance"]),
+    page: positiveQueryInteger(1),
+    limit: positiveQueryInteger(20, 50),
+  })
+  .strict()
+  .superRefine(({ page, limit }, context) => {
+    if (!Number.isSafeInteger((page - 1) * limit)) {
+      context.addIssue({
+        code: "custom",
+        path: ["page"],
+        message: "Page offset is outside the supported range",
+      });
+    }
+  });
+
 const employeeUserIdParamsSchema = z.object({ userId: objectIdSchema });
 const employeeIdParamsSchema = z.object({ employeeId: objectIdSchema });
 
@@ -60,6 +101,8 @@ const createEmployeeSchema = z.object({
     .number({ invalid_type_error: "Salary must be a number" })
     .nonnegative("Salary must be zero or greater")
     .optional(),
+  personalDetails: personalDetailsSchema,
+  insuranceDetails: insuranceDetailsSchema,
 }).superRefine((values, context) => {
   if (
     values.effectiveExitDate &&
@@ -126,6 +169,8 @@ const updateEmployeeSchema = z
       .number({ invalid_type_error: "Salary must be a number" })
       .nonnegative("Salary must be zero or greater")
       .optional(),
+    personalDetails: personalDetailsSchema,
+    insuranceDetails: insuranceDetailsSchema,
   })
   .strict()
   .superRefine((values, context) => {

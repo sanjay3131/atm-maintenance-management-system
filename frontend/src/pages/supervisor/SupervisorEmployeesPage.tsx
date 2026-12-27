@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { SkeletonBlock } from "@/features/dashboard/components/DashboardSkeleton";
+import EmployeeAvatar from "@/features/employees/components/EmployeeAvatar";
 import { useSupervisorEmployees } from "@/features/supervisor/hooks/useSupervisorEmployees";
 import type { SupervisorEmployeeSummary } from "@/services/supervisor.service";
 
@@ -65,9 +66,11 @@ function EmployeeCard({ employee }: { employee: SupervisorEmployeeSummary }) {
     <Card className="border-slate-200 shadow-sm transition-shadow hover:shadow-md">
       <CardContent className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
         <div className="flex min-w-0 items-start gap-3">
-          <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-blue-50 text-sm font-bold text-blue-800">
-            {(name.charAt(0) || "E").toLocaleUpperCase()}
-          </span>
+          <EmployeeAvatar
+            name={name}
+            avatarUrl={employee.avatarUrl}
+            className="size-11 rounded-xl text-sm"
+          />
           <div className="min-w-0">
             <Link
               to={`/supervisor/employees/${employee._id}`}

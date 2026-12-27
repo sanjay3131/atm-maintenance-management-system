@@ -25,6 +25,9 @@ vi.mock("@/features/jobs/hooks/useMyJobs", () => ({
 vi.mock("@/features/auth/auth-context", () => ({
   useAuth: mocks.useAuth,
 }));
+vi.mock("@/features/employees/hooks/useMyEmployeeProfile", () => ({
+  useMyEmployeeProfile: () => ({ data: null }),
+}));
 
 const atmJob: Job = {
   _id: "atm-job-id",

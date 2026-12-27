@@ -3,16 +3,23 @@ import type { EmployeeDetailsForm } from "../types/user.types";
 import { useDistricts } from "../hooks/useDistricts";
 import { useAllRegions } from "../hooks/useAllRegions";
 import { useATMs } from "../../atms/hooks/useATMs";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import SupervisorSelect from "@/features/employees/components/SupervisorSelect";
+import EmployeeProfilePhotoInput from "@/features/employees/components/EmployeeProfilePhotoInput";
+import {
+  employeeProfileFormSchema,
+  employeeProfilePayload,
+} from "@/features/employees/employeeProfile.schema";
 import { getATMDisplayId } from "@/features/atms/atmDisplay.utils";
 import type { ATM } from "@/features/atms/types/atm.types";
 import type { District } from "../types/district.types";
 
 interface EmployeeDetailsStepProps {
   defaultValues: EmployeeDetailsForm;
-  onSubmit: (data: EmployeeDetailsForm) => void;
+  onSubmit: (data: EmployeeDetailsForm) => void | Promise<void>;
   onBack: () => void;
+  employeeName?: string;
+  isCreating?: boolean;
 }
 
 const EMPTY_ATMS: ATM[] = [];
@@ -28,6 +35,8 @@ export default function EmployeeDetailsStep({
   defaultValues,
   onSubmit,
   onBack,
+  employeeName = "Employee",
+  isCreating = false,
 }: EmployeeDetailsStepProps) {
   const {
     register,
@@ -39,6 +48,8 @@ export default function EmployeeDetailsStep({
   } = useForm<EmployeeDetailsForm>({
     defaultValues,
   });
+  const profilePhoto = watch("profilePhoto");
+  const [profileValidationError, setProfileValidationError] = useState("");
   const selectedDistrictIds = watch("districtIds") ?? [];
   const selectedRegionIds = watch("regionIds") ?? [];
   const selectedAtmIds = watch("assignedAtmIds") ?? [];
@@ -165,8 +176,26 @@ export default function EmployeeDetailsStep({
     visibleAtmIds,
   ]);
 
+  const submitEmployee = (data: EmployeeDetailsForm) => {
+    const parsedProfile = employeeProfileFormSchema.safeParse(data.profile);
+    if (!parsedProfile.success) {
+      setProfileValidationError(
+        parsedProfile.error.issues
+          .map(({ path, message }) => `${path.join(".")}: ${message}`)
+          .join(" · "),
+      );
+      return;
+    }
+
+    setProfileValidationError("");
+    return onSubmit({
+      ...data,
+      ...employeeProfilePayload(parsedProfile.data),
+    });
+  };
+
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
+    <form onSubmit={handleSubmit(submitEmployee)} className="space-y-6">
       <div>
         <h2 className="text-xl font-semibold">Employee Details</h2>
 
@@ -546,6 +575,177 @@ export default function EmployeeDetailsStep({
           )}
         </div>
       </div>
+
+      <section className="space-y-4">
+        <h3 className="text-base font-semibold">Personal information</h3>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <label htmlFor="employee-date-of-birth" className="mb-1 block text-sm font-medium">
+              Date of birth
+            </label>
+            <input
+              id="employee-date-of-birth"
+              type="date"
+              {...register("profile.dateOfBirth")}
+              className="w-full rounded-md border px-3 py-2"
+            />
+          </div>
+          <div>
+            <label htmlFor="employee-blood-group" className="mb-1 block text-sm font-medium">
+              Blood group
+            </label>
+            <select
+              id="employee-blood-group"
+              {...register("profile.bloodGroup")}
+              className="w-full rounded-md border bg-background px-3 py-2"
+            >
+              <option value="">Select blood group</option>
+              {["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"].map((group) => (
+                <option key={group} value={group}>{group}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+      </section>
+
+      <section className="space-y-4">
+        <h3 className="text-base font-semibold">Emergency and family contacts</h3>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <label htmlFor="employee-emergency-contact" className="mb-1 block text-sm font-medium">
+              Emergency contact number
+            </label>
+            <input
+              id="employee-emergency-contact"
+              type="tel"
+              {...register("profile.emergencyContactNumber")}
+              className="w-full rounded-md border px-3 py-2"
+            />
+          </div>
+          <div>
+            <label htmlFor="employee-family-contact" className="mb-1 block text-sm font-medium">
+              Family contact number
+            </label>
+            <input
+              id="employee-family-contact"
+              type="tel"
+              {...register("profile.familyContactNumber")}
+              className="w-full rounded-md border px-3 py-2"
+            />
+          </div>
+        </div>
+      </section>
+
+      <section className="space-y-4">
+        <h3 className="text-base font-semibold">Insurance details</h3>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <label htmlFor="employee-insurance-company" className="mb-1 block text-sm font-medium">
+              Insurance company
+            </label>
+            <input
+              id="employee-insurance-company"
+              {...register("profile.insuranceCompany")}
+              className="w-full rounded-md border px-3 py-2"
+            />
+          </div>
+          <div>
+            <label htmlFor="employee-policy-number" className="mb-1 block text-sm font-medium">
+              Policy number
+            </label>
+            <input
+              id="employee-policy-number"
+              {...register("profile.policyNumber")}
+              className="w-full rounded-md border px-3 py-2"
+            />
+          </div>
+          <div>
+            <label htmlFor="employee-sum-insured" className="mb-1 block text-sm font-medium">
+              Sum insured (INR)
+            </label>
+            <div className="flex items-center rounded-md border px-3">
+              <span aria-hidden="true" className="text-muted-foreground">₹</span>
+              <input
+                id="employee-sum-insured"
+                type="number"
+                min="0"
+                step="0.01"
+                inputMode="decimal"
+                {...register("profile.sumInsured")}
+                className="w-full border-0 bg-transparent px-2 py-2 outline-none"
+              />
+            </div>
+          </div>
+          <div>
+            <label htmlFor="employee-premium-amount" className="mb-1 block text-sm font-medium">
+              Premium amount (INR)
+            </label>
+            <div className="flex items-center rounded-md border px-3">
+              <span aria-hidden="true" className="text-muted-foreground">₹</span>
+              <input
+                id="employee-premium-amount"
+                type="number"
+                min="0"
+                step="0.01"
+                inputMode="decimal"
+                {...register("profile.premiumAmount")}
+                className="w-full border-0 bg-transparent px-2 py-2 outline-none"
+              />
+            </div>
+          </div>
+          <div>
+            <label htmlFor="employee-policy-from" className="mb-1 block text-sm font-medium">
+              Policy from date
+            </label>
+            <input
+              id="employee-policy-from"
+              type="date"
+              {...register("profile.policyFromDate")}
+              className="w-full rounded-md border px-3 py-2"
+            />
+          </div>
+          <div>
+            <label htmlFor="employee-policy-to" className="mb-1 block text-sm font-medium">
+              Policy to date
+            </label>
+            <input
+              id="employee-policy-to"
+              type="date"
+              {...register("profile.policyToDate")}
+              className="w-full rounded-md border px-3 py-2"
+            />
+          </div>
+          <div>
+            <label htmlFor="employee-policy-last-date" className="mb-1 block text-sm font-medium">
+              Policy last date
+            </label>
+            <input
+              id="employee-policy-last-date"
+              type="date"
+              {...register("profile.policyLastDate")}
+              className="w-full rounded-md border px-3 py-2"
+            />
+          </div>
+        </div>
+      </section>
+
+      <section className="space-y-3">
+        <h3 className="text-base font-semibold">Profile photo</h3>
+        <EmployeeProfilePhotoInput
+          name={employeeName}
+          photo={profilePhoto}
+          onPhotoChange={(photo) =>
+            setValue("profilePhoto", photo, { shouldDirty: true })
+          }
+          disabled={isCreating || isSubmitting}
+        />
+      </section>
+
+      {profileValidationError && (
+        <p className="text-sm text-destructive" role="alert">
+          {profileValidationError}
+        </p>
+      )}
 
       <div className="flex justify-between">
         <button

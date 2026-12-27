@@ -5,11 +5,13 @@ import { Link } from "react-router-dom";
 interface ATMTableProps {
   atms: ATM[];
   emptyMessage?: string;
+  hideAssignedEmployees?: boolean;
 }
 
 export default function ATMTable({
   atms,
   emptyMessage = "No ATMs found.",
+  hideAssignedEmployees = false,
 }: ATMTableProps) {
   return (
     <div className="overflow-x-auto rounded-lg border">
@@ -22,9 +24,11 @@ export default function ATMTable({
             <th className="px-4 py-3 text-left font-medium">Bank</th>
             <th className="px-4 py-3 text-left font-medium">District</th>
             <th className="px-4 py-3 text-left font-medium">Region</th>
-            <th className="px-4 py-3 text-left font-medium">
-              Assigned Employees
-            </th>
+            {!hideAssignedEmployees && (
+              <th className="px-4 py-3 text-left font-medium">
+                Assigned Employees
+              </th>
+            )}
             <th className="px-4 py-3 text-left font-medium">Status</th>
           </tr>
         </thead>
@@ -32,7 +36,7 @@ export default function ATMTable({
           {atms.length === 0 ? (
             <tr>
               <td
-                colSpan={8}
+                colSpan={hideAssignedEmployees ? 7 : 8}
                 className="px-4 py-12 text-center text-sm text-muted-foreground"
               >
                 {emptyMessage}
@@ -71,26 +75,28 @@ export default function ATMTable({
                   {atm.regionId?.name || "Not assigned"}
                 </td>
 
-                <td className="px-4 py-3">
-                  {atm.assignedEmployeeId.length === 0
-                    ? "Not Assigned"
-                    : atm.assignedEmployeeId
-                        .map((assignment) => {
-                          if (!assignment || typeof assignment === "string") {
-                            return "Assigned employee";
-                          }
-                          const name = [
-                            assignment.userId?.firstName,
-                            assignment.userId?.lastName,
-                          ]
-                            .filter(Boolean)
-                            .join(" ");
-                          return `${assignment.employeeCode || "Employee"}${
-                            name ? ` — ${name}` : ""
-                          }`;
-                        })
-                        .join(", ")}
-                </td>
+                {!hideAssignedEmployees && (
+                  <td className="px-4 py-3">
+                    {atm.assignedEmployeeId.length === 0
+                      ? "Not Assigned"
+                      : atm.assignedEmployeeId
+                          .map((assignment) => {
+                            if (!assignment || typeof assignment === "string") {
+                              return "Assigned employee";
+                            }
+                            const name = [
+                              assignment.userId?.firstName,
+                              assignment.userId?.lastName,
+                            ]
+                              .filter(Boolean)
+                              .join(" ");
+                            return `${assignment.employeeCode || "Employee"}${
+                              name ? ` — ${name}` : ""
+                            }`;
+                          })
+                          .join(", ")}
+                  </td>
+                )}
 
                 <td className="px-4 py-3">{atm.status}</td>
               </tr>

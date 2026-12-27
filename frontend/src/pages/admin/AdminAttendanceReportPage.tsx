@@ -26,6 +26,7 @@ import {
 } from "@/features/attendance/attendanceReport.utils";
 import { useEmployees } from "@/features/employees/hooks/useEmployees";
 import { useEmployeeOptions } from "@/features/employees/hooks/useEmployeeOptions";
+import EmployeeAvatar from "@/features/employees/components/EmployeeAvatar";
 import { downloadAttendanceReportExport } from "@/services/attendance.service";
 import type {
   AttendanceReportDailyDetail,
@@ -458,20 +459,6 @@ function getOptionName(employee: EmployeeOption) {
     .trim();
 }
 
-function getOptionInitials(employee: EmployeeOption) {
-  const nameParts = getOptionName(employee).split(/\s+/).filter(Boolean);
-  if (nameParts.length > 1) {
-    return `${Array.from(nameParts[0])[0]}${Array.from(nameParts.at(-1)!)[0]}`.toLocaleUpperCase();
-  }
-  if (nameParts.length === 1) {
-    return Array.from(nameParts[0]).slice(0, 2).join("").toLocaleUpperCase();
-  }
-  return Array.from(employee.employeeCode?.trim() ?? "")
-    .slice(0, 2)
-    .join("")
-    .toLocaleUpperCase() || "?";
-}
-
 function getSafeAvatarUrl(value: string | null) {
   if (!value?.trim()) return null;
   try {
@@ -484,24 +471,13 @@ function getSafeAvatarUrl(value: string | null) {
 }
 
 function EmployeeOptionAvatar({ employee }: { employee: EmployeeOption }) {
-  const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
   const avatarUrl = getSafeAvatarUrl(employee.avatarUrl);
-
   return (
-    <span
-      aria-hidden="true"
-      className="relative inline-flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted text-xs font-semibold text-muted-foreground"
-    >
-      {getOptionInitials(employee)}
-      {avatarUrl && failedAvatarUrl !== avatarUrl && (
-        <img
-          src={avatarUrl}
-          alt=""
-          className="absolute inset-0 size-full object-cover"
-          onError={() => setFailedAvatarUrl(avatarUrl)}
-        />
-      )}
-    </span>
+    <EmployeeAvatar
+      name={getOptionName(employee) || employee.employeeCode?.trim() || "?"}
+      avatarUrl={avatarUrl}
+      className="size-9 text-xs"
+    />
   );
 }
 

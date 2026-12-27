@@ -72,6 +72,7 @@ export interface SupervisorEmployeeSummary {
   firstName?: string | null;
   lastName?: string | null;
   name?: string | null;
+  avatarUrl?: string | null;
   email?: string | null;
   phoneNumber?: string | null;
   assignedAtms?: SupervisorAssignedATM[] | null;

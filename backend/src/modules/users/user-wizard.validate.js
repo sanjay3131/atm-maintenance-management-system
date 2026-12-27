@@ -4,6 +4,10 @@ import {
   effectiveExitDateSchema,
   isExitDateOnOrAfterJoiningDate,
 } from "../employees/employeeDates.js";
+import {
+  insuranceDetailsSchema,
+  personalDetailsSchema,
+} from "../employees/employeeProfile.validation.js";
 
 const objectIdSchema = z.string().regex(/^[0-9a-fA-F]{24}$/, "Invalid ID");
 
@@ -39,6 +43,8 @@ const employeeSchema = z.object({
   supervisorId: objectIdSchema.nullable().optional(),
 
   salary: z.number().nonnegative().optional(),
+  personalDetails: personalDetailsSchema,
+  insuranceDetails: insuranceDetailsSchema,
 }).superRefine((values, context) => {
   if (
     values.effectiveExitDate &&

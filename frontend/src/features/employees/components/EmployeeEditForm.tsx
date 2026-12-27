@@ -1,15 +1,25 @@
 import { useState } from "react";
 import { isAxiosError } from "axios";
 import { toast } from "sonner";
+import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { useDistricts } from "@/features/users/hooks/useDistricts";
 import { useAllRegions } from "@/features/users/hooks/useAllRegions";
 import {
+  removeEmployeeProfilePhoto,
+  uploadEmployeeProfilePhoto,
   type Employee,
   type UpdateEmployeePayload,
 } from "@/services/employee.service";
 import { useUpdateEmployee } from "../hooks/useUpdateEmployee";
 import SupervisorSelect from "./SupervisorSelect";
+import EmployeeProfilePhotoInput from "./EmployeeProfilePhotoInput";
+import {
+  employeeProfileFormSchema,
+  employeeProfilePayload,
+  getEmployeeProfileFormValues,
+  type EmployeeProfileFormValues,
+} from "../employeeProfile.schema";
 
 type EmployeeStatus = "active" | "inactive" | "on_leave" | "resigned";
 type EmploymentType = NonNullable<UpdateEmployeePayload["employmentType"]>;
@@ -77,6 +87,7 @@ export default function EmployeeEditForm({
   onSaved: () => void;
 }) {
   const updateMutation = useUpdateEmployee();
+  const queryClient = useQueryClient();
   const districtsQuery = useDistricts();
   const regionsQuery = useAllRegions(true);
   const [values, setValues] = useState<EmployeeEditValues>(() => ({
@@ -90,6 +101,15 @@ export default function EmployeeEditForm({
     salary: employee.salary === undefined ? "" : String(employee.salary),
     supervisorId: employee.supervisorId ?? "",
   }));
+  const [profile, setProfile] = useState<EmployeeProfileFormValues>(() =>
+    getEmployeeProfileFormValues(
+      employee.personalDetails,
+      employee.insuranceDetails,
+    ),
+  );
+  const [profilePhoto, setProfilePhoto] = useState<File | null>(null);
+  const [removePhoto, setRemovePhoto] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [serverError, setServerError] = useState<{
     message: string;
     issues: ApiValidationIssue[];
@@ -127,6 +147,14 @@ export default function EmployeeEditForm({
     setServerError(null);
   };
 
+  const updateProfileValue = <K extends keyof EmployeeProfileFormValues>(
+    field: K,
+    value: EmployeeProfileFormValues[K],
+  ) => {
+    setProfile((current) => ({ ...current, [field]: value }));
+    setServerError(null);
+  };
+
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setServerError(null);
@@ -151,18 +179,60 @@ export default function EmployeeEditForm({
       regionIds: values.regionIds,
       supervisorId: values.supervisorId || null,
     };
+    const parsedProfile = employeeProfileFormSchema.safeParse(profile);
+    if (!parsedProfile.success) {
+      setServerError({
+        message: "Review the employee personal and insurance details.",
+        issues: parsedProfile.error.issues.map((issue) => ({
+          path: issue.path.join("."),
+          message: issue.message,
+        })),
+      });
+      return;
+    }
+    Object.assign(payload, employeeProfilePayload(parsedProfile.data, true));
     if (values.salary.trim() !== "") {
       payload.salary = Number(values.salary);
     }
 
+    setIsSaving(true);
+    let employeeDetailsSaved = false;
     try {
       await updateMutation.mutateAsync({ employeeId: employee._id, payload });
+      employeeDetailsSaved = true;
+      if (profilePhoto) {
+        await uploadEmployeeProfilePhoto(employee.userId._id, profilePhoto);
+      } else if (removePhoto) {
+        await removeEmployeeProfilePhoto(employee.userId._id);
+      }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["employee", employee._id] }),
+        queryClient.invalidateQueries({ queryKey: ["employees"] }),
+        queryClient.invalidateQueries({ queryKey: ["employee-options"] }),
+        queryClient.invalidateQueries({ queryKey: ["atms"] }),
+        queryClient.invalidateQueries({ queryKey: ["atm"] }),
+        queryClient.invalidateQueries({ queryKey: ["admin-attendance"] }),
+        queryClient.invalidateQueries({ queryKey: ["admin-attendance-report"] }),
+        queryClient.invalidateQueries({
+          queryKey: ["dashboard-employee-performance"],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["dashboard-employee-performance-details"],
+        }),
+        queryClient.invalidateQueries({ queryKey: ["supervisor-employees"] }),
+        queryClient.invalidateQueries({ queryKey: ["supervisor-employee"] }),
+      ]);
       toast.success("Employee updated successfully.");
       onSaved();
     } catch (error) {
       const apiError = getApiError(error);
+      if (employeeDetailsSaved) {
+        apiError.message = `Employee details were saved, but the profile photo could not be updated: ${apiError.message}`;
+      }
       setServerError(apiError);
       toast.error(apiError.message);
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -174,7 +244,7 @@ export default function EmployeeEditForm({
   return (
     <form onSubmit={handleSubmit} className="mt-5 space-y-5">
       <fieldset
-        disabled={updateMutation.isPending}
+        disabled={isSaving}
         className="space-y-5 disabled:opacity-70"
       >
         <div className="grid gap-4 sm:grid-cols-2">
@@ -442,6 +512,177 @@ export default function EmployeeEditForm({
             </div>
           )}
         </fieldset>
+
+        <section className="space-y-4 border-t pt-5">
+          <h3 className="text-base font-semibold">Personal information</h3>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label htmlFor="edit-employee-date-of-birth" className="mb-2 block text-sm font-medium">
+                Date of birth
+              </label>
+              <input
+                id="edit-employee-date-of-birth"
+                type="date"
+                value={profile.dateOfBirth}
+                onChange={(event) => updateProfileValue("dateOfBirth", event.target.value)}
+                className="h-10 w-full rounded-lg border border-input bg-transparent px-3 text-sm"
+              />
+            </div>
+            <div>
+              <label htmlFor="edit-employee-blood-group" className="mb-2 block text-sm font-medium">
+                Blood group
+              </label>
+              <select
+                id="edit-employee-blood-group"
+                value={profile.bloodGroup}
+                onChange={(event) =>
+                  updateProfileValue(
+                    "bloodGroup",
+                    event.target.value as EmployeeProfileFormValues["bloodGroup"],
+                  )
+                }
+                className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm"
+              >
+                <option value="">Select blood group</option>
+                {["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"].map((group) => (
+                  <option key={group} value={group}>{group}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </section>
+
+        <section className="space-y-4">
+          <h3 className="text-base font-semibold">Emergency and family contacts</h3>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label htmlFor="edit-employee-emergency-contact" className="mb-2 block text-sm font-medium">
+                Emergency contact number
+              </label>
+              <input
+                id="edit-employee-emergency-contact"
+                type="tel"
+                value={profile.emergencyContactNumber}
+                onChange={(event) => updateProfileValue("emergencyContactNumber", event.target.value)}
+                className="h-10 w-full rounded-lg border border-input bg-transparent px-3 text-sm"
+              />
+            </div>
+            <div>
+              <label htmlFor="edit-employee-family-contact" className="mb-2 block text-sm font-medium">
+                Family contact number
+              </label>
+              <input
+                id="edit-employee-family-contact"
+                type="tel"
+                value={profile.familyContactNumber}
+                onChange={(event) => updateProfileValue("familyContactNumber", event.target.value)}
+                className="h-10 w-full rounded-lg border border-input bg-transparent px-3 text-sm"
+              />
+            </div>
+          </div>
+        </section>
+
+        <section className="space-y-4">
+          <h3 className="text-base font-semibold">Insurance details</h3>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label htmlFor="edit-insurance-company" className="mb-2 block text-sm font-medium">
+                Insurance company
+              </label>
+              <input
+                id="edit-insurance-company"
+                value={profile.insuranceCompany}
+                onChange={(event) => updateProfileValue("insuranceCompany", event.target.value)}
+                className="h-10 w-full rounded-lg border border-input bg-transparent px-3 text-sm"
+              />
+            </div>
+            <div>
+              <label htmlFor="edit-policy-number" className="mb-2 block text-sm font-medium">
+                Policy number
+              </label>
+              <input
+                id="edit-policy-number"
+                value={profile.policyNumber}
+                onChange={(event) => updateProfileValue("policyNumber", event.target.value)}
+                className="h-10 w-full rounded-lg border border-input bg-transparent px-3 text-sm"
+              />
+            </div>
+            <div>
+              <label htmlFor="edit-sum-insured" className="mb-2 block text-sm font-medium">
+                Sum insured (INR)
+              </label>
+              <div className="flex items-center rounded-md border px-3">
+                <span aria-hidden="true" className="text-muted-foreground">₹</span>
+                <input
+                  id="edit-sum-insured"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  inputMode="decimal"
+                  value={profile.sumInsured}
+                  onChange={(event) => updateProfileValue("sumInsured", event.target.value)}
+                  className="h-10 w-full bg-transparent px-2 text-sm outline-none"
+                />
+              </div>
+            </div>
+            <div>
+              <label htmlFor="edit-premium-amount" className="mb-2 block text-sm font-medium">
+                Premium amount (INR)
+              </label>
+              <div className="flex items-center rounded-md border px-3">
+                <span aria-hidden="true" className="text-muted-foreground">₹</span>
+                <input
+                  id="edit-premium-amount"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  inputMode="decimal"
+                  value={profile.premiumAmount}
+                  onChange={(event) => updateProfileValue("premiumAmount", event.target.value)}
+                  className="h-10 w-full bg-transparent px-2 text-sm outline-none"
+                />
+              </div>
+            </div>
+            {([
+              ["policyFromDate", "Policy from date"],
+              ["policyToDate", "Policy to date"],
+              ["policyLastDate", "Policy last date"],
+            ] as const).map(([field, label]) => (
+              <div key={field}>
+                <label htmlFor={`edit-${field}`} className="mb-2 block text-sm font-medium">
+                  {label}
+                </label>
+                <input
+                  id={`edit-${field}`}
+                  type="date"
+                  value={profile[field]}
+                  onChange={(event) => updateProfileValue(field, event.target.value)}
+                  className="h-10 w-full rounded-lg border border-input bg-transparent px-3 text-sm"
+                />
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section className="space-y-3">
+          <h3 className="text-base font-semibold">Profile photo</h3>
+          <EmployeeProfilePhotoInput
+            name={[employee.userId.firstName, employee.userId.lastName]
+              .filter(Boolean)
+              .join(" ") || employee.employeeCode}
+            avatarUrl={removePhoto ? null : employee.userId.avatar?.url}
+            photo={profilePhoto}
+            onPhotoChange={(photo) => {
+              setProfilePhoto(photo);
+              setRemovePhoto(false);
+            }}
+            onRemove={() => {
+              setProfilePhoto(null);
+              setRemovePhoto(true);
+            }}
+            disabled={isSaving}
+          />
+        </section>
       </fieldset>
 
       <p className="text-xs text-muted-foreground">
@@ -490,7 +731,7 @@ export default function EmployeeEditForm({
         <Button
           type="button"
           variant="outline"
-          disabled={updateMutation.isPending}
+          disabled={isSaving}
           onClick={onCancel}
         >
           Cancel
@@ -498,13 +739,13 @@ export default function EmployeeEditForm({
         <Button
           type="submit"
           disabled={
-            updateMutation.isPending ||
+            isSaving ||
             locationsUnavailable ||
             unresolvedDistrictIds.length > 0 ||
             unresolvedRegionIds.length > 0
           }
         >
-          {updateMutation.isPending ? "Saving..." : "Save changes"}
+          {isSaving ? "Saving..." : "Save changes"}
         </Button>
       </div>
     </form>

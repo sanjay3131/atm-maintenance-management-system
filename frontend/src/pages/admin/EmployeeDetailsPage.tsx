@@ -11,6 +11,8 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import EmployeeATMAssignmentEditor from "@/features/employees/components/EmployeeATMAssignmentEditor";
+import EmployeeAvatar from "@/features/employees/components/EmployeeAvatar";
+import ATMTable from "@/features/atms/components/ATMTable";
 import {
   Dialog,
   DialogContent,
@@ -19,6 +21,7 @@ import {
 } from "@/components/ui/dialog";
 import EmployeeEditForm from "@/features/employees/components/EmployeeEditForm";
 import { useEmployee } from "@/features/employees/hooks/useEmployee";
+import { useEmployeeAssignedATMs } from "@/features/employees/hooks/useEmployeeAssignedATMs";
 import EmployeePerformance from "@/features/dashboard/components/EmployeePerformance";
 import EmployeeAttendanceCalendar from "@/features/attendance/components/EmployeeAttendanceCalendar";
 import { useJobs } from "@/features/jobs/hooks/useJobs";
@@ -30,7 +33,21 @@ function formatDate(value: string | null | undefined) {
   if (!value) return "—";
 
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "—" : date.toLocaleDateString();
+  return Number.isNaN(date.getTime())
+    ? "—"
+    : new Intl.DateTimeFormat("en-IN", {
+        timeZone: "Asia/Kolkata",
+        dateStyle: "medium",
+      }).format(date);
+}
+
+function formatINR(value: number | null | undefined) {
+  if (value == null || !Number.isFinite(value)) return "—";
+  return new Intl.NumberFormat("en-IN", {
+    style: "currency",
+    currency: "INR",
+    maximumFractionDigits: 2,
+  }).format(value);
 }
 
 function formatStatus(status: string) {
@@ -160,11 +177,17 @@ export default function EmployeeDetailsPage() {
     employeeId,
     page: 1,
   });
+  const [atmPageState, setAtmPageState] = useState({
+    employeeId,
+    page: 1,
+  });
+  const atmPage = atmPageState.employeeId === employeeId ? atmPageState.page : 1;
   const jobsPage =
     jobsPageState.employeeId === employeeId ? jobsPageState.page : 1;
   const isValidEmployeeId = /^[a-fA-F0-9]{24}$/.test(employeeId);
   const employeeQuery = useEmployee(employeeId);
   const employee = employeeQuery.data;
+  const employeeATMsQuery = useEmployeeAssignedATMs(employeeId, atmPage);
   const employeeJobsQuery = useJobs(
     {
       page: jobsPage,
@@ -294,13 +317,20 @@ export default function EmployeeDetailsPage() {
 
       <Card>
         <CardContent className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
-          <div>
-            <h1 className="text-2xl font-bold">
-              {linkedUserName || "Employee Details"}
-            </h1>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Employee code {employee.employeeCode}
-            </p>
+          <div className="flex min-w-0 items-center gap-4">
+            <EmployeeAvatar
+              name={linkedUserName || "Employee"}
+              avatarUrl={employee.userId?.avatar?.url}
+              className="size-16 text-lg"
+            />
+            <div className="min-w-0">
+              <h1 className="truncate text-2xl font-bold">
+                {linkedUserName || "Employee Details"}
+              </h1>
+              <p className="mt-1 text-sm text-muted-foreground">
+                {employee.employeeCode}
+              </p>
+            </div>
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <Badge variant={getStatusVariant(employee.status)}>
@@ -426,8 +456,72 @@ export default function EmployeeDetailsPage() {
         </Card>
 
         <Card>
+          <CardHeader>
+            <CardTitle>Personal information</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <dl>
+              <DetailRow
+                label="Date of birth"
+                value={formatDate(employee.personalDetails?.dateOfBirth)}
+              />
+              <DetailRow
+                label="Blood group"
+                value={employee.personalDetails?.bloodGroup || "—"}
+              />
+              <DetailRow
+                label="Emergency contact number"
+                value={employee.personalDetails?.emergencyContactNumber || "—"}
+              />
+              <DetailRow
+                label="Family contact number"
+                value={employee.personalDetails?.familyContactNumber || "—"}
+              />
+            </dl>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Insurance details</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <dl>
+              <DetailRow
+                label="Insurance company"
+                value={employee.insuranceDetails?.insuranceCompany || "—"}
+              />
+              <DetailRow
+                label="Policy number"
+                value={employee.insuranceDetails?.policyNumber || "—"}
+              />
+              <DetailRow
+                label="Sum insured"
+                value={formatINR(employee.insuranceDetails?.sumInsured)}
+              />
+              <DetailRow
+                label="Premium amount"
+                value={formatINR(employee.insuranceDetails?.premiumAmount)}
+              />
+              <DetailRow
+                label="Policy from date"
+                value={formatDate(employee.insuranceDetails?.policyFromDate)}
+              />
+              <DetailRow
+                label="Policy to date"
+                value={formatDate(employee.insuranceDetails?.policyToDate)}
+              />
+              <DetailRow
+                label="Policy last date"
+                value={formatDate(employee.insuranceDetails?.policyLastDate)}
+              />
+            </dl>
+          </CardContent>
+        </Card>
+
+        <Card className="min-w-0 lg:col-span-2">
           <CardHeader className="flex flex-row items-center justify-between gap-3">
-            <CardTitle>Geographic and ATM assignments</CardTitle>
+            <CardTitle>Geographic and ATM Assignment</CardTitle>
             <Button
               type="button"
               variant="outline"
@@ -437,7 +531,7 @@ export default function EmployeeDetailsPage() {
               Edit ATMs
             </Button>
           </CardHeader>
-          <CardContent>
+          <CardContent className="space-y-5">
             <dl>
               <DetailList
                 label="Districts"
@@ -455,15 +549,81 @@ export default function EmployeeDetailsPage() {
                   "Region unavailable",
                 )}
               />
-              <DetailList
-                label="Assigned ATMs"
-                values={assignmentNames(
-                  employee.assignedAtms ?? [],
-                  (atm) => getATMDisplayId(atm) || "ATM unavailable",
-                  "ATM unavailable",
-                )}
-              />
             </dl>
+            <section className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h3 className="text-base font-semibold">Assigned ATMs</h3>
+                <Badge variant="outline">
+                  {employeeATMsQuery.data?.pagination.total ?? 0}
+                </Badge>
+              </div>
+              {employeeATMsQuery.isLoading ? (
+                <p className="text-sm text-muted-foreground" role="status">
+                  Loading assigned ATMs...
+                </p>
+              ) : employeeATMsQuery.isError ? (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-sm text-destructive" role="alert">
+                    Assigned ATMs could not be loaded.
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => void employeeATMsQuery.refetch()}
+                    disabled={employeeATMsQuery.isFetching}
+                  >
+                    {employeeATMsQuery.isFetching ? "Retrying..." : "Retry"}
+                  </Button>
+                </div>
+              ) : (
+                <>
+                  <ATMTable
+                    atms={employeeATMsQuery.data?.atms ?? []}
+                    hideAssignedEmployees
+                    emptyMessage="No ATMs are currently assigned to this employee."
+                  />
+                  {employeeATMsQuery.data &&
+                    employeeATMsQuery.data.pagination.totalPages > 1 && (
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <p className="text-sm text-muted-foreground">
+                          Page {atmPage} of{" "}
+                          {employeeATMsQuery.data.pagination.totalPages}
+                        </p>
+                        <div className="flex gap-2">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={atmPage <= 1 || employeeATMsQuery.isFetching}
+                            onClick={() =>
+                              setAtmPageState({
+                                employeeId,
+                                page: Math.max(atmPage - 1, 1),
+                              })
+                            }
+                          >
+                            Previous
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={
+                              atmPage >= employeeATMsQuery.data.pagination.totalPages ||
+                              employeeATMsQuery.isFetching
+                            }
+                            onClick={() =>
+                              setAtmPageState({ employeeId, page: atmPage + 1 })
+                            }
+                          >
+                            Next
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                </>
+              )}
+            </section>
           </CardContent>
         </Card>
 

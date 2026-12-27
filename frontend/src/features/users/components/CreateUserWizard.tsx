@@ -18,6 +18,7 @@ import {
 } from "../utils/customerWizard";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { uploadEmployeeProfilePhoto } from "@/services/employee.service";
 
 import type {
   UserRole,
@@ -25,6 +26,10 @@ import type {
   EmployeeDetailsForm,
   CustomerDetailsForm,
 } from "../types/user.types";
+import {
+  EMPTY_EMPLOYEE_PROFILE,
+  employeeProfilePayload,
+} from "@/features/employees/employeeProfile.schema";
 
 const initialUserDetails: UserDetailsForm = {
   firstName: "",
@@ -44,6 +49,8 @@ const initialEmployeeDetails: EmployeeDetailsForm = {
   regionIds: [],
   supervisorId: null,
   salary: undefined,
+  profile: EMPTY_EMPLOYEE_PROFILE,
+  profilePhoto: null,
 };
 
 const initialCustomerDetails: CustomerDetailsForm = {
@@ -73,6 +80,7 @@ export default function CreateUserWizard({
   const handleCreateSuccess = () => {
     toast.success("User created successfully!");
     queryClient.invalidateQueries({ queryKey: ["employees"] });
+    queryClient.invalidateQueries({ queryKey: ["employee-options"] });
     queryClient.invalidateQueries({ queryKey: ["customers"] });
     queryClient.invalidateQueries({ queryKey: ["users"] });
     setStep(1);
@@ -125,20 +133,39 @@ export default function CreateUserWizard({
     setStep(3);
   };
 
-  const handleEmployeeSubmit = (data: EmployeeDetailsForm) => {
+  const handleEmployeeSubmit = async (data: EmployeeDetailsForm) => {
     setEmployeeDetails(data);
 
-    createUserMutation.mutate(
-      {
+    const { profile, profilePhoto, ...employeeFields } = data;
+    const employee = {
+      ...employeeFields,
+      ...employeeProfilePayload(profile),
+    };
+    try {
+      const created = await createUserMutation.mutateAsync({
         user: userDetails,
         role: "employee",
-        employee: data,
-      },
-      {
-        onSuccess: handleCreateSuccess,
-        onError: handleCreateError,
-      },
-    );
+        employee,
+      });
+      if (profilePhoto) {
+        try {
+          await uploadEmployeeProfilePhoto(created.user._id, profilePhoto);
+        } catch (error) {
+          handleCreateSuccess();
+          toast.error(
+            `Employee created, but the profile photo could not be uploaded: ${
+              error instanceof Error ? error.message : "Please try again."
+            }`,
+          );
+          return;
+        }
+      }
+      handleCreateSuccess();
+    } catch (error) {
+      handleCreateError(
+        error instanceof Error ? error : new Error("Failed to create user"),
+      );
+    }
   };
 
   const handleCustomerSubmit = (data: CustomerDetailsForm) => {
@@ -257,6 +284,10 @@ export default function CreateUserWizard({
           defaultValues={employeeDetails}
           onSubmit={handleEmployeeSubmit}
           onBack={() => setStep(2)}
+          employeeName={[userDetails.firstName, userDetails.lastName]
+            .filter(Boolean)
+            .join(" ")}
+          isCreating={createUserMutation.isPending}
         />
       )}
 
