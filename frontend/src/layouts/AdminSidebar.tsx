@@ -114,7 +114,7 @@ const navItems = [
     icon: Repeat,
   },
   {
-    label: "AMC",
+    label: "Audit",
     path: "/admin/amc",
     icon: CalendarCheck,
   },

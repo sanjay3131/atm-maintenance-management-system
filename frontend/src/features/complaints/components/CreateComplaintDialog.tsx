@@ -406,26 +406,21 @@ export default function CreateComplaintDialog({
           </div>
 
           <div>
-            <label className="mb-2 block text-sm font-medium">
-              Complaint target
-            </label>
-            <Select
-              value={targetType}
-              items={[
-                { value: "ATM", label: "ATM" },
-                { value: "BRANCH", label: "Branch" },
-              ]}
-              onValueChange={handleTargetTypeChange}
-              disabled={isPending}
-            >
-              <SelectTrigger className="w-full">
-                <SelectValue placeholder="Select a target" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="ATM">ATM</SelectItem>
-                <SelectItem value="BRANCH">Branch</SelectItem>
-              </SelectContent>
-            </Select>
+            <fieldset disabled={isPending}>
+            <legend className="mb-2 text-sm font-medium">Complaint target</legend>
+            <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
+              {(["ATM", "BRANCH"] as const).map((value) => (
+                <button key={value} type="button" aria-pressed={targetType === value}
+                  className="min-h-10 rounded-md text-sm font-medium text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm"
+                  onClick={() => {
+                    if (targetType === value) return;
+                    handleTargetTypeChange(value);
+                  }}>
+                  {value === "ATM" ? "ATM" : "Branch"}
+                </button>
+              ))}
+            </div>
+          </fieldset>
           </div>
 
           <ComplaintTargetPicker

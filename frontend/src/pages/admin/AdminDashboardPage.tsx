@@ -265,10 +265,6 @@ function AttentionRequired({
               </Link>
             </div>
           )}
-          <p className="mt-3 text-xs text-muted-foreground">
-            Overdue-job and recurring-maintenance counts are not available
-            through the current read-only dashboard data.
-          </p>
         </CardContent>
       </Card>
     </motion.section>
@@ -434,6 +430,12 @@ export default function AdminDashboardPage() {
                 value={data.jobs.completed}
                 color="text-emerald-700 dark:text-emerald-300"
               />
+              <StatusMetric label="Accepted" value={data.jobs.accepted ?? 0} color="text-foreground" />
+              <StatusMetric label="On hold" value={data.jobs.onHold ?? 0} color="text-foreground" />
+              <StatusMetric label="Verified" value={data.jobs.verified ?? 0} color="text-foreground" />
+              <StatusMetric label="Approved" value={data.jobs.approved ?? 0} color="text-foreground" />
+              <StatusMetric label="Closed" value={data.jobs.closed ?? 0} color="text-foreground" />
+              <StatusMetric label="Rejected" value={data.jobs.rejected ?? 0} color="text-foreground" />
               <StatusMetric
                 label="Cancelled"
                 value={data.jobs.cancelled}

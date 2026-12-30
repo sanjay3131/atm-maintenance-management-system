@@ -217,7 +217,7 @@ export default function JobPhotoGallery({
 
   return (
     <section
-      className="grid min-w-0 gap-4 2xl:grid-cols-2"
+      className="grid min-w-0 gap-4 md:grid-cols-2"
       aria-label={t("Job photos")}
     >
       <PhotoSection
@@ -382,7 +382,11 @@ export default function JobPhotoGallery({
                   <X />
                 </Button>
               </div>
-              <div className="mt-4 flex min-h-[35vh] items-center justify-center rounded-md bg-black/90 p-2 sm:min-h-[40vh]">
+              <div className="relative mt-4 flex min-h-[35vh] items-center justify-center rounded-md bg-black/90 p-2 sm:min-h-[40vh]">
+                {reviewPhotos.length > 1 && <>
+                  <button type="button" aria-label={t("Previous")} className="absolute left-2 rounded-full bg-black/70 p-3 text-white disabled:opacity-30" disabled={activeFullImageIndex <= 0} onClick={() => moveFullImage(-1)}><ChevronLeft /></button>
+                  <button type="button" aria-label={t("Next")} className="absolute right-2 rounded-full bg-black/70 p-3 text-white disabled:opacity-30" disabled={activeFullImageIndex >= reviewPhotos.length - 1} onClick={() => moveFullImage(1)}><ChevronRight /></button>
+                </>}
                 <img
                   src={activeFullPhoto.src}
                   alt={t("{type} photo {number}", {

@@ -12,6 +12,7 @@ export interface DashboardStats {
     thisMonth: number;
     pending: number;
     assigned: number;
+    accepted?: number;
     inProgress: number;
     completed: number;
     verified: number;

@@ -187,6 +187,7 @@ export default function CreateJobForm({
     handleSubmit,
     watch,
     setValue,
+    clearErrors,
     formState: { errors },
   } = useForm<CreateJobFormValues>({
     resolver: zodResolver(createJobFormSchema),
@@ -868,54 +869,47 @@ export default function CreateJobForm({
   return (
     <form onSubmit={handleSubmit(onSubmit)} className="mt-5 space-y-4">
       <div>
-        <label
-          htmlFor="job-target-type"
-          className="mb-2 block text-sm font-medium"
-        >
-          Job target
-        </label>
-        <Select
-          value={selectedTargetType}
-          onValueChange={(value) => {
-            if (value !== "ATM" && value !== "BRANCH") return;
-            setValue("targetType", value, {
+        <fieldset >
+            <legend className="mb-2 text-sm font-medium">Job target</legend>
+            <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
+              {(["ATM", "BRANCH"] as const).map((value) => (
+                <button key={value} type="button" aria-pressed={selectedTargetType === value}
+                  className="min-h-10 rounded-md text-sm font-medium text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm"
+                  onClick={() => {
+                    if (selectedTargetType === value) return;
+                    setValue("targetType", value, {
               shouldDirty: true,
               shouldTouch: true,
-              shouldValidate: true,
+              shouldValidate: false,
             });
             if (value === "BRANCH") {
               setValue("atmId", "", {
                 shouldDirty: true,
-                shouldValidate: true,
+                shouldValidate: false,
               });
               setValue("branchId", "", {
                 shouldDirty: true,
-                shouldValidate: true,
+                shouldValidate: false,
               });
             } else {
               setValue("branchId", "", {
                 shouldDirty: true,
-                shouldValidate: true,
+                shouldValidate: false,
               });
             }
             setValue("complaintId", "", {
               shouldDirty: true,
-              shouldValidate: true,
+              shouldValidate: false,
             });
             setSelectedBranchRecord(null);
             setBranchVerificationMessage("");
-          }}
-        >
-          <SelectTrigger id="job-target-type" className="w-full">
-            <SelectValue placeholder="Select job target">
-              {selectedTargetType === "ATM" ? "ATM Job" : "Branch Job"}
-            </SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="ATM">ATM Job</SelectItem>
-            <SelectItem value="BRANCH">Branch Job</SelectItem>
-          </SelectContent>
-        </Select>
+            clearErrors(["targetType", "atmId", "branchId", "complaintId"]);
+                  }}>
+                  {value === "ATM" ? "ATM" : "Branch"} Job
+                </button>
+              ))}
+            </div>
+          </fieldset>
         {errors.targetType && (
           <p className="mt-1 text-sm text-destructive">
             {errors.targetType.message}

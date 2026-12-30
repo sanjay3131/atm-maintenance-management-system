@@ -142,12 +142,14 @@ function getEmployeeName(job: Job) {
   return name || "Employee details unavailable";
 }
 
-function getStatusVariant(status: JobStatus) {
-  if (status === "REJECTED") return "destructive" as const;
-  if (status === "CANCELLED") return "destructive" as const;
-  if (status === "PENDING" || status === "ON_HOLD") return "secondary" as const;
-  if (status === "CLOSED") return "outline" as const;
-  return "default" as const;
+function statusColor(status: JobStatus) {
+  if (["COMPLETED", "VERIFIED", "APPROVED"].includes(status)) return "bg-emerald-100 text-emerald-900";
+  if (["CANCELLED", "REJECTED"].includes(status)) return "bg-rose-100 text-rose-900";
+  if (status === "PENDING") return "bg-amber-100 text-amber-900";
+  if (status === "ON_HOLD") return "bg-orange-100 text-orange-900";
+  if (status === "IN_PROGRESS") return "bg-violet-100 text-violet-900";
+  if (status === "CLOSED") return "bg-slate-100 text-slate-800";
+  return "bg-sky-100 text-sky-900";
 }
 
 function getPriorityVariant(priority: JobPriority) {
@@ -191,6 +193,7 @@ export default function JobsPage() {
   const consumedNavigationContext = useRef(false);
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [target, setTarget] = useState<"ATM" | "BRANCH" | "ALL">("ALL");
   const [status, setStatus] = useState<JobStatus | typeof ALL>(ALL);
   const [priority, setPriority] = useState<JobPriority | typeof ALL>(ALL);
   const [workType, setWorkType] = useState<JobWorkType | typeof ALL>(ALL);
@@ -237,6 +240,7 @@ export default function JobsPage() {
     {
       page,
       limit: PAGE_SIZE,
+      ...(target === ALL ? {} : { targetType: target }),
       ...(debouncedSearch ? { search: debouncedSearch } : {}),
       ...(status !== ALL ? { status } : {}),
       ...(priority !== ALL ? { priority } : {}),
@@ -346,7 +350,7 @@ export default function JobsPage() {
           </DialogDescription>
           {isCreateDialogOpen && (
             <CreateJobForm
-              initialTargetType={createJobContext?.targetType}
+              initialTargetType={createJobContext?.targetType ?? (target === ALL ? undefined : target)}
               initialAtmId={createJobContext?.atmId}
               initialBranchId={createJobContext?.branchId}
               initialComplaintId={createJobContext?.complaintId}
@@ -369,6 +373,15 @@ export default function JobsPage() {
         />
       )}
 
+      <div role="group" aria-label="Job target" className="flex gap-1 rounded-xl bg-muted p-1 sm:w-fit">
+        {(["ALL", "ATM", "BRANCH"] as const).map((value) => (
+          <button key={value} type="button" aria-pressed={target === value}
+            className="flex-1 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium aria-pressed:bg-background aria-pressed:shadow-sm"
+            onClick={() => { setTarget(value); resetPage(); }}>
+            {value === ALL ? "All" : value === "ATM" ? "ATM" : "Branch"} Jobs
+          </button>
+        ))}
+      </div>
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         <div className="md:col-span-2">
           <label
@@ -494,7 +507,7 @@ export default function JobsPage() {
                 <tr>
                   <th className="px-4 py-3 text-left font-medium">Job ID</th>
                   <th className="px-4 py-3 text-left font-medium">Title</th>
-                  <th className="px-4 py-3 text-left font-medium">Target</th>
+                  <th className="px-4 py-3 text-left font-medium">{target === ALL ? "ATM / Branch" : target === "ATM" ? "ATM" : "Branch"}</th>
                   <th className="px-4 py-3 text-left font-medium">
                     Assigned employee
                   </th>
@@ -597,7 +610,7 @@ export default function JobsPage() {
                           </Badge>
                         </td>
                         <td className="px-4 py-3">
-                          <Badge variant={getStatusVariant(job.status)}>
+                          <Badge variant="outline" className={statusColor(job.status)}>
                             {formatLabel(job.status)}
                           </Badge>
                         </td>

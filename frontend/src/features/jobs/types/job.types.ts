@@ -382,6 +382,7 @@ export interface ApproveJobData {
 }
 
 export interface JobsQueryParams {
+  targetType?: "ATM" | "BRANCH";
   page: number;
   limit: number;
   employeeId?: string;
