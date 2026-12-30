@@ -194,13 +194,18 @@ export default function JobsPage() {
   const consumedNavigationContext = useRef(false);
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [todayOnly,setTodayOnly] = useState(() => new URLSearchParams(location.search).get("created") === "today");
+  const day = new Date(Date.now()+330*60000).toISOString().slice(0,10);
   const [target, setTarget] = useState<"ATM" | "BRANCH" | "ALL">("ALL");
-  const [status, setStatus] = useState<JobStatus | typeof ALL>(ALL);
+  const [status, setStatus] = useState<JobStatus | typeof ALL>(() => {
+    const initial = new URLSearchParams(location.search).get("status");
+    return initial === "PENDING" || initial === "IN_PROGRESS" ? initial : ALL;
+  });
   const [priority, setPriority] = useState<JobPriority | typeof ALL>(ALL);
   const [workType, setWorkType] = useState<JobWorkType | typeof ALL>(ALL);
   const [page, setPage] = useState(1);
   const [isCreateDialogOpen, setIsCreateDialogOpen] =
-    useState(Boolean(navigationContext));
+    useState(Boolean(navigationContext) || location.state?.create === true);
   const [jobToAssign, setJobToAssign] = useState<Job | null>(null);
 
   useEffect(() => {
@@ -241,6 +246,7 @@ export default function JobsPage() {
     {
       page,
       limit: PAGE_SIZE,
+      ...(todayOnly ? {fromDate:day+"T00:00:00+05:30",toDate:day+"T23:59:59.999+05:30"} : {}),
       ...(target === ALL ? {} : { targetType: target }),
       ...(debouncedSearch ? { search: debouncedSearch } : {}),
       ...(status !== ALL ? { status } : {}),
@@ -253,7 +259,7 @@ export default function JobsPage() {
 
   const jobs = data?.jobs ?? [];
   const pagination = data?.pagination;
-  const hasActiveFilters =
+  const hasActiveFilters = todayOnly ||
     Boolean(search.trim()) ||
     status !== ALL ||
     priority !== ALL ||
@@ -267,6 +273,7 @@ export default function JobsPage() {
   const clearFilters = () => {
     setSearch("");
     setDebouncedSearch("");
+    setTodayOnly(false);
     setStatus(ALL);
     setPriority(ALL);
     setWorkType(ALL);
@@ -374,6 +381,7 @@ export default function JobsPage() {
         />
       )}
 
+      {todayOnly && <Button variant="outline" onClick={()=>{setTodayOnly(false);resetPage()}}>Created today ×</Button>}
       <div role="group" aria-label="Job target" className="flex gap-1 rounded-xl bg-muted p-1 sm:w-fit">
         {(["ALL", "ATM", "BRANCH"] as const).map((value) => (
           <button key={value} type="button" aria-pressed={target === value}

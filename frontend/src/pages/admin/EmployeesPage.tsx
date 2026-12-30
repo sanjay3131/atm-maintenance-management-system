@@ -83,7 +83,7 @@ export default function EmployeesPage() {
   const employeesQuery = useEmployees();
   const employees = employeesQuery.data ?? [];
   const performanceQuery = useEmployeePerformance();
-  const rates = new Map((performanceQuery.data?.performance ?? [])
+  const rates = new Map<string, { rate: number; completedJobs: number; totalJobs: number }>((performanceQuery.data?.performance ?? [])
     .filter(row => row.totalJobs > 0)
     .map(row => [row.employeeId, { ...row, rate: 100 * row.completedJobs / row.totalJobs }] as const));
   const leaders = employees.flatMap(employee => {

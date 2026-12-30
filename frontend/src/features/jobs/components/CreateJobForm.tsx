@@ -1778,7 +1778,7 @@ export default function CreateJobForm({
         )}
       </section>
 
-      <div className="flex justify-end gap-2 border-t pt-4">
+      <div className="sticky bottom-0 z-10 flex justify-end gap-2 border-t bg-background py-3">
         <Button
           type="button"
           variant="outline"

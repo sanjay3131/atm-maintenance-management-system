@@ -342,7 +342,7 @@ export default function AdminDashboardPage() {
     {
       title: "Employees",
       value: data.employees.total,
-      description: `${data.employees.workingToday.toLocaleString()} working today`,
+      description: `${data.employees.workingToday.toLocaleString()} on active jobs`,
       icon: Users,
       color: "neutral",
     },
@@ -393,6 +393,19 @@ export default function AdminDashboardPage() {
         ))}
       </motion.section>
 
+      <nav aria-label="Quick actions" className="flex flex-wrap gap-2">
+        {([["Create job","/admin/jobs"],["Create complaint","/admin/complaints?create=1"],["Add ATM","/admin/atms"],["Assign ATMs","/admin/atm-assignments"]] as const).map(([label,to])=>(
+          <Link key={to} to={to} state={{create:true}} className="rounded-lg border bg-card px-4 py-2 text-sm font-medium hover:bg-muted">{label}</Link>
+        ))}
+      </nav>
+      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-label="Job overview">
+        <div className="flex items-center justify-between rounded-xl border bg-card p-4"><span className="text-sm">Completed today</span><strong className="text-xl">{data.jobs.completedToday ?? "—"}</strong></div>
+        {([["Jobs created today",data.jobs.today,"/admin/jobs?created=today"],["Pending",data.jobs.pending,"/admin/jobs?status=PENDING"],["In progress",data.jobs.inProgress,"/admin/jobs?status=IN_PROGRESS"]] as const).map(([label,count,to])=>(
+          <Link className="flex items-center justify-between rounded-xl border bg-card p-4 hover:bg-muted" key={to} to={to}>
+            <span className="text-sm">{label}</span><strong className="text-xl">{count}</strong>
+          </Link>
+        ))}
+      </section>
       <AttentionRequired reducedMotion={reducedMotion} />
 
       <section

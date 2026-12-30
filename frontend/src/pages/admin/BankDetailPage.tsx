@@ -2592,7 +2592,7 @@ export default function BankDetailPage() {
                               Job Number
                             </th>
                             <th className="px-4 py-3 text-left font-medium">
-                              ATM ID
+                              ATM / Branch
                             </th>
                             <th className="px-4 py-3 text-left font-medium">
                               Location
@@ -2630,6 +2630,8 @@ export default function BankDetailPage() {
                               (bankATM) => bankATM._id === jobATMId,
                             );
                             const populatedATM = getJobATM(job);
+                            const branch = typeof job.branchId === "object" ? job.branchId : null;
+                            const isBranch = job.targetType === "BRANCH" || Boolean(job.branchId);
                             return (
                               <tr
                                 key={job._id}
@@ -2639,21 +2641,21 @@ export default function BankDetailPage() {
                                   {job.jobNumber || job.jobId}
                                 </td>
                                 <td className="whitespace-nowrap px-4 py-3">
-                                  {getATMDisplayId(atm ?? populatedATM) ||
+                                  {isBranch ? (branch?.branchCode || job.branchSnapshot?.branchCode || "Branch") : getATMDisplayId(atm ?? populatedATM) ||
                                     "Unknown ATM"}
                                 </td>
                                 <td className="min-w-40 px-4 py-3">
-                                  {atm?.locationName ??
+                                  {isBranch ? (branch?.branchName || job.branchSnapshot?.branchName || "Branch") : atm?.locationName ??
                                     populatedATM?.locationName ??
                                     "Location unavailable"}
                                 </td>
                                 <td className="px-4 py-3">
-                                  {atm
+                                  {isBranch ? (job.branchSnapshot?.districtName || "—") : atm
                                     ? getDistrictName(atm)
                                     : "Unknown District"}
                                 </td>
                                 <td className="px-4 py-3">
-                                  {atm ? getRegionName(atm) : "Unknown Region"}
+                                  {isBranch ? (job.branchSnapshot?.regionName || "—") : atm ? getRegionName(atm) : "Unknown Region"}
                                 </td>
                                 <td className="px-4 py-3">
                                   <span className="inline-flex items-center gap-2">

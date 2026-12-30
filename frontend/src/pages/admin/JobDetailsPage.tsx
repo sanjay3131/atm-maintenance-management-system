@@ -1598,7 +1598,16 @@ export default function JobDetailsPage({
                 (photo) => Boolean(photo?.url || photo?.thumbnailUrl),
               ))) && (
             <EmployeeDisclosure enabled={readOnly} title={t("Job Photos")}>
-              {!readOnly && (
+              <div className="min-w-0 space-y-5 lg:col-span-2">
+          <AdminAdditionalWorkersSection
+            job={job}
+            readOnly={false}
+            onRefreshLatest={refreshLatestJob}
+          />
+          <AdminMaterialUsageSection job={job} />
+          <JobCostReportSection jobId={job._id} />
+            </div>
+            {!readOnly && (
                 <JobPhotoDownloadActions
                   jobId={job._id}
                   jobDisplayId={job.jobId}
@@ -1799,13 +1808,6 @@ export default function JobDetailsPage({
 
       {!readOnly && (
         <>
-          <AdminAdditionalWorkersSection
-            job={job}
-            readOnly={false}
-            onRefreshLatest={refreshLatestJob}
-          />
-          <AdminMaterialUsageSection job={job} />
-          <JobCostReportSection jobId={job._id} />
           <div className="grid min-w-0 items-start gap-6 [grid-template-columns:minmax(0,1fr)] lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
             <Card>
               <CardHeader>
@@ -1944,20 +1946,17 @@ export default function JobDetailsPage({
 
             {renderComplaintInformation()}
 
-            <Card>
-              <CardHeader>
-                <CardTitle>{t("Lifecycle dates")}</CardTitle>
-              </CardHeader>
+            <Card className="lg:col-span-2">
+              <CardHeader><CardTitle>{t("Lifecycle dates")}</CardTitle></CardHeader>
               <CardContent>
-                <dl>
-                  {lifecycleDates.map(([label, value]) => (
-                    <DetailRow
-                      key={label}
-                      label={t(label)}
-                      value={formatDate(value, language)}
-                    />
+                <ol className="grid gap-3 sm:grid-cols-3 xl:grid-cols-5">
+                  {lifecycleDates.filter(([,value])=>Boolean(value)).sort((a,b)=>Date.parse(a[1] ?? "")-Date.parse(b[1] ?? "")).map(([label,value])=>(
+                    <li key={label} className="border-l-2 border-primary pl-3 sm:border-l-0 sm:border-t-2 sm:pl-0 sm:pt-3">
+                      <div className="text-sm font-medium">{t(label)}</div>
+                      <div className="text-xs text-muted-foreground">{formatDate(value,language)}</div>
+                    </li>
                   ))}
-                </dl>
+                </ol>
               </CardContent>
             </Card>
 
@@ -2045,7 +2044,7 @@ export default function JobDetailsPage({
             </Card>
 
             {(!readOnly || job.status !== "IN_PROGRESS") && (
-              <div className="min-w-0">
+              <div className="min-w-0 lg:col-span-2">
                 {!readOnly && (
                   <JobPhotoDownloadActions
                     jobId={job._id}

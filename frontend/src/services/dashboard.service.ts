@@ -8,6 +8,7 @@ export interface DashboardStats {
   jobs: {
     total: number;
     today: number;
+    completedToday?: number;
     thisWeek: number;
     thisMonth: number;
     pending: number;

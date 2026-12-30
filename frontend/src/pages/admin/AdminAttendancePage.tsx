@@ -98,25 +98,25 @@ function getErrorMessage(error: unknown, fallback: string) {
 }
 
 function SummaryCard({
+  onClick,
   label,
   value,
   description,
 }: {
   label: string;
   value: number;
+  onClick: () => void;
   description: string;
 }) {
   return (
-    <Card>
-      <CardContent className="flex items-start justify-between gap-3 p-4 sm:p-5">
+    <button type="button" onClick={onClick} className="flex items-start justify-between gap-3 rounded-xl border bg-card p-4 text-left shadow-sm hover:bg-muted sm:p-5">
         <div>
           <p className="text-sm font-medium text-muted-foreground">{label}</p>
           <p className="mt-2 text-3xl font-bold tracking-tight">{value}</p>
           <p className="mt-1 text-xs text-muted-foreground">{description}</p>
         </div>
         <Users aria-hidden="true" className="size-5 text-muted-foreground" />
-      </CardContent>
-    </Card>
+    </button>
   );
 }
 
@@ -497,6 +497,15 @@ export default function AdminAttendancePage() {
         </div>
       </header>
 
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Attendance dates">
+        {(["Previous day","Yesterday","Today","Next day"] as const).map(label =>
+          <Button key={label} variant="outline" type="button" onClick={() => updateFilters(() => {
+            const base = label === "Today" || label === "Yesterday" ? getBusinessDate(new Date()) : date;
+            const delta = label === "Today" ? 0 : label === "Next day" ? 1 : -1;
+            setDate(new Date(Date.parse(base + "T00:00:00Z") + delta*86400000).toISOString().slice(0,10));
+          })}>{label}</Button>
+        )}
+      </div>
       <section aria-label={`${role} attendance summary`}>
         {dashboardQuery.isLoading && !summary ? (
           <div
@@ -515,6 +524,7 @@ export default function AdminAttendancePage() {
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <SummaryCard
               label={`Total ${role === "employee" ? "Employees" : "Supervisors"}`}
+              onClick={() => updateFilters(() => setStatus("all"))}
               value={summary.total}
               description={
                 role === "employee"
@@ -524,11 +534,13 @@ export default function AdminAttendancePage() {
             />
             <SummaryCard
               label="Present"
+              onClick={() => updateFilters(() => setStatus("present"))}
               value={summary.present}
               description="Effective attendance"
             />
             <SummaryCard
               label="Absent"
+              onClick={() => updateFilters(() => setStatus("absent"))}
               value={summary.absent}
               description={
                 role === "employee"
@@ -538,11 +550,13 @@ export default function AdminAttendancePage() {
             />
             <SummaryCard
               label="Incomplete"
+              onClick={() => updateFilters(() => setStatus("incomplete"))}
               value={summary.incomplete}
               description="Under six hours; session may be open or closed"
             />
             <SummaryCard
               label="Unrecorded"
+              onClick={() => updateFilters(() => setStatus("unrecorded"))}
               value={summary.unrecorded}
               description="No record or override"
             />
@@ -843,6 +857,9 @@ export default function AdminAttendancePage() {
                             : formatWorkedDuration(
                                 record.attendance.workedDurationMs,
                               )}
+                          {record.attendance.workedDurationMs != null && <progress
+                            className="mt-1 block h-1.5 w-24 accent-emerald-600" aria-label="Progress toward six hours"
+                            value={Math.min(record.attendance.workedDurationMs,21600000)} max={21600000} />}
                         </td>
                         <td className="px-4 py-3 text-muted-foreground">
                           {getOriginLabel(record.attendance.statusOrigin)}

@@ -1,3 +1,4 @@
+import { useLocation } from "react-router-dom";
 import { useATMs } from "@/features/atms/hooks/useATMs";
 import ATMTable from "@/features/atms/components/ATMTable";
 import CreateATMForm from "@/features/atms/components/CreateATMForm";
@@ -35,7 +36,8 @@ export default function AtmsPage() {
     refetch,
     isFetching,
   } = useATMs();
-  const [showCreateForm, setShowCreateForm] = useState(false);
+  const location = useLocation();
+  const [showCreateForm, setShowCreateForm] = useState(location.state?.create === true);
   const [showUploadPreview, setShowUploadPreview] = useState(false);
   const [isDownloadingTemplate, setIsDownloadingTemplate] = useState(false);
   const [search, setSearch] = useState("");

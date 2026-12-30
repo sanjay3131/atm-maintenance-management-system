@@ -23,10 +23,10 @@ const employeePerformanceDetailsQuerySchema = z
 // ============================================
 
 const getTodayRange = () => {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const tomorrow = new Date(today);
-  tomorrow.setDate(today.getDate() + 1);
+  const offset = 330 * 60_000;
+  const day = 86_400_000;
+  const today = new Date(Math.floor((Date.now() + offset) / day) * day - offset);
+  const tomorrow = new Date(today.getTime() + day);
   return { start: today, end: tomorrow };
 };
 
@@ -70,6 +70,7 @@ export const getDashboardStats = asyncHandler(async (req, res) => {
   // ── JOB STATS ──
   const [
     totalJobs,
+    completedToday,
     todayJobs,
     weekJobs,
     monthJobs,
@@ -88,6 +89,7 @@ export const getDashboardStats = asyncHandler(async (req, res) => {
     jobsByWorkType,
   ] = await Promise.all([
     Job.countDocuments({ isDeleted: false }),
+    Job.countDocuments({ isDeleted: false, completedAt: { $gte: todayStart, $lt: todayEnd } }),
     Job.countDocuments({
       createdAt: { $gte: todayStart, $lt: todayEnd },
       isDeleted: false,
@@ -258,6 +260,7 @@ export const getDashboardStats = asyncHandler(async (req, res) => {
         jobs: {
           total: totalJobs,
           today: todayJobs,
+          completedToday,
           thisWeek: weekJobs,
           thisMonth: monthJobs,
           accepted: acceptedJobs,

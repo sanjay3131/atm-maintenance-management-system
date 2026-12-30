@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   ChevronLeft,
   ChevronRight,
-  MapPin,
   Pencil,
   RefreshCw,
 } from "lucide-react";
