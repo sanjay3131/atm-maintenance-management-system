@@ -1,3 +1,4 @@
+import EmployeeAvatar from "@/features/employees/components/EmployeeAvatar";
 import { useEffect, useRef, useState } from "react";
 import { keepPreviousData } from "@tanstack/react-query";
 import {
@@ -596,7 +597,12 @@ export default function JobsPage() {
                           )}
                         </td>
                         <td className="min-w-40 px-4 py-3">
-                          {getEmployeeName(job)}
+                          <span className="inline-flex items-center gap-2">
+                            {job.assignedEmployeeId && typeof job.assignedEmployeeId === "object" && (
+                              <EmployeeAvatar className="size-7" name={getEmployeeName(job)} avatarUrl={job.assignedEmployeeId.avatar?.url} />
+                            )}
+                            {getEmployeeName(job)}
+                          </span>
                         </td>
                         <td className="whitespace-nowrap px-4 py-3">
                           {formatJobWorkType(job.workType)}

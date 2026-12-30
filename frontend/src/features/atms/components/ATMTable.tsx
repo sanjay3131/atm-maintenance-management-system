@@ -1,3 +1,4 @@
+import AssignedPhotos from "./AssignedPhotos";
 import type { ATM } from "../types/atm.types";
 import { getATMDisplayId } from "../atmDisplay.utils";
 import { Link } from "react-router-dom";
@@ -77,24 +78,7 @@ export default function ATMTable({
 
                 {!hideAssignedEmployees && (
                   <td className="px-4 py-3">
-                    {atm.assignedEmployeeId.length === 0
-                      ? "Not Assigned"
-                      : atm.assignedEmployeeId
-                          .map((assignment) => {
-                            if (!assignment || typeof assignment === "string") {
-                              return "Assigned employee";
-                            }
-                            const name = [
-                              assignment.userId?.firstName,
-                              assignment.userId?.lastName,
-                            ]
-                              .filter(Boolean)
-                              .join(" ");
-                            return `${assignment.employeeCode || "Employee"}${
-                              name ? ` — ${name}` : ""
-                            }`;
-                          })
-                          .join(", ")}
+                    <AssignedPhotos atm={atm} />
                   </td>
                 )}
 

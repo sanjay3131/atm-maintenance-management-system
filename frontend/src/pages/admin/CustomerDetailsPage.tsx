@@ -239,6 +239,8 @@ export default function CustomerDetailsPage() {
   const { id = "" } = useParams<{ id: string }>();
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [isDeactivateOpen, setIsDeactivateOpen] = useState(false);
+  const [atmPage, setAtmPage] = useState(1);
+  const [atmSearch, setAtmSearch] = useState("");
   const [jobPage, setJobPage] = useState(1);
   const [complaintPage, setComplaintPage] = useState(1);
   const customerQuery = useCustomer(id);
@@ -343,7 +345,12 @@ export default function CustomerDetailsPage() {
     );
   }
 
-  const assignedATMs = customer.atmIds ?? [];
+  const assignedATMs = (customer.atmIds ?? []).filter((atm: CustomerAssignedATM) =>
+    [getATMDisplayId(atm), atm.locationName, atm.address, atm.status, getRelatedName(atm.bankId,"bankName"),
+      getRelatedName(atm.regionId,"name"), getRelatedName(atm.districtId,"districtName")]
+      .join(" ").toLowerCase().includes(atmSearch.trim().toLowerCase()));
+  const pages = Math.max(1, Math.ceil(assignedATMs.length / 20));
+  const current = Math.min(pages, atmPage);
   const districtNames = (customer.districtIds ?? [])
     .map((district) => district.districtName)
     .filter(Boolean)
@@ -438,7 +445,7 @@ export default function CustomerDetailsPage() {
       </div>
 
       <div className="grid gap-6 lg:grid-cols-2">
-        <Card>
+        <Card className="lg:col-span-2">
           <CardHeader>
             <CardTitle>Overview</CardTitle>
           </CardHeader>
@@ -482,71 +489,31 @@ export default function CustomerDetailsPage() {
           </CardContent>
         </Card>
 
-        <Card>
-          <CardHeader className="flex-row items-center justify-between">
-            <CardTitle>Assigned ATMs</CardTitle>
-            <Badge variant="secondary">{customer.linkedATMCount}</Badge>
+        <Card className="min-w-0 lg:col-span-2">
+          <CardHeader className="flex flex-wrap items-center justify-between gap-3">
+            <CardTitle>Assigned ATMs ({assignedATMs.length})</CardTitle>
+            <input type="search" aria-label="Search assigned ATMs" placeholder="ATM, location, bank or status" className="rounded-md border bg-background px-3 py-2 text-sm" value={atmSearch} onChange={event => {setAtmSearch(event.target.value); setAtmPage(1)}} />
           </CardHeader>
-          <CardContent className="p-0">
-            {assignedATMs.length === 0 ? (
-              <p className="px-6 py-8 text-center text-sm text-muted-foreground">
-                No ATMs are assigned to this customer.
-              </p>
-            ) : (
-              <div className="divide-y">
-                {assignedATMs.map((atm: CustomerAssignedATM) => (
-                  <div
-                    key={atm._id}
-                    className="flex flex-wrap items-start justify-between gap-3 p-4"
-                  >
-                    <div className="min-w-0 space-y-1">
-                      <Link
-                        to={`/admin/atms/${atm._id}`}
-                        className="font-medium text-primary hover:underline"
-                      >
-                        {getATMDisplayId(atm) || "ATM unavailable"}
-                      </Link>
-                      <p className="text-sm text-muted-foreground">
-                        {formatValue(atm.locationName)} ·{" "}
-                        {formatValue(getRelatedName(atm.bankId, "bankName"))}
-                      </p>
-                      <p className="flex items-start gap-1 text-sm text-muted-foreground">
-                        <MapPin className="mt-0.5 h-4 w-4 shrink-0" />
-                        <span>{formatValue(atm.address)}</span>
-                      </p>
-                      <p className="text-xs text-muted-foreground">
-                        District:{" "}
-                        {formatValue(
-                          getRelatedName(atm.districtId, "districtName"),
-                        )}
-                        {" · "}
-                        Region:{" "}
-                        {formatValue(getRelatedName(atm.regionId, "name"))}
-                        {" · "}
-                        Installation: {formatValue(atm.installationType)}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {atm.status && (
-                        <Badge
-                          variant={
-                            atm.status === "ACTIVE" ? "default" : "secondary"
-                          }
-                        >
-                          {atm.status.replaceAll("_", " ")}
-                        </Badge>
-                      )}
-                      <Link
-                        to={`/admin/atms/${atm._id}`}
-                        className="inline-flex h-7 items-center justify-center rounded-lg border border-border bg-background px-2.5 text-xs font-medium hover:bg-muted"
-                      >
-                        View
-                      </Link>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
+          <CardContent className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="bg-muted"><tr>{["ATM ID","Bank","Region","District","Location","Status"].map(label => <th key={label} className="p-3">{label}</th>)}</tr></thead>
+              <tbody>{assignedATMs.slice((current-1)*20,current*20).map((atm: CustomerAssignedATM) => (
+                <tr key={atm._id} className="border-b">
+                  <td className="p-3"><Link className="font-medium text-primary hover:underline" to={`/admin/atms/${atm._id}`}>{getATMDisplayId(atm) || "View ATM"}</Link></td>
+                  <td className="p-3">{formatValue(getRelatedName(atm.bankId,"bankName"))}</td>
+                  <td className="p-3">{formatValue(getRelatedName(atm.regionId,"name"))}</td>
+                  <td className="p-3">{formatValue(getRelatedName(atm.districtId,"districtName"))}</td>
+                  <td className="p-3">{formatValue(atm.locationName)}<div className="text-xs text-muted-foreground">{atm.address}</div>{atm.installationType}</td>
+                  <td className="p-3">{atm.status?.replaceAll("_"," ")}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+            {!assignedATMs.length && <p className="p-4">No matching ATMs</p>}
+            {pages > 1 && <div className="mt-3 flex items-center justify-end gap-3">
+              <Button variant="outline" disabled={current===1} onClick={()=>setAtmPage(current-1)}>Previous</Button>
+              {current} / {pages}
+              <Button variant="outline" disabled={current===pages} onClick={()=>setAtmPage(current+1)}>Next</Button>
+            </div>}
           </CardContent>
         </Card>
 

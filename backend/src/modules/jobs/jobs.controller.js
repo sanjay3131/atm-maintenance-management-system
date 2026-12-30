@@ -1607,7 +1607,7 @@ export const getAllJobs = asyncHandler(async (req, res) => {
       "branchId",
       "branchCode branchName address city bankId regionId districtId location locationConfigured",
     )
-    .populate("assignedEmployeeId", "firstName lastName employeeCode")
+    .populate("assignedEmployeeId", isAdmin ? "firstName lastName employeeCode avatar.url" : "firstName lastName employeeCode")
     // .populate("complaintId", "complaintNumber title")
     .populate("createdBy", "firstName lastName")
     .sort({ createdAt: -1 })

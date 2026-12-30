@@ -96,6 +96,7 @@ export interface JobBranchSnapshot {
 }
 
 export interface JobUser {
+  avatar?: { url?: string | null } | null;
   _id: string;
   firstName?: string;
   lastName?: string;

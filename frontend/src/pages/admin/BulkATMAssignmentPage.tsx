@@ -340,21 +340,7 @@ export default function BulkATMAssignmentPage() {
             Add ATMs to an employee without replacing existing assignments.
           </p>
         </div>
-        <Button
-          type="button"
-          onClick={() => setConfirmationOpen(true)}
-          disabled={
-            !selectedEmployee ||
-            selectedATMs.size === 0 ||
-            newlyAssignableCount === 0 ||
-            assignmentMutation.isPending
-          }
-          className="min-h-10 sm:self-start"
-        >
-          {assignmentMutation.isPending
-            ? "Assigning..."
-            : `Assign ${newlyAssignableCount} new ATM${newlyAssignableCount === 1 ? "" : "s"}`}
-        </Button>
+
       </header>
 
       <Card className="shadow-none">
@@ -811,7 +797,7 @@ export default function BulkATMAssignmentPage() {
             </div>
           ) : (
             <>
-              <div className="mb-2 flex min-h-11 items-center gap-3 border-b pb-2 text-sm">
+              <div className="mb-2 flex min-h-11 flex-wrap items-center gap-3 border-b pb-2 text-sm">
                 <input
                   type="checkbox"
                   checked={allOnPageSelected}
@@ -825,6 +811,21 @@ export default function BulkATMAssignmentPage() {
                   Select all {atms.length} on this page
                   {selectedOnPage > 0 ? ` · ${selectedOnPage} selected` : ""}
                 </span>
+<Button
+          type="button"
+          onClick={() => setConfirmationOpen(true)}
+          disabled={
+            !selectedEmployee ||
+            selectedATMs.size === 0 ||
+            newlyAssignableCount === 0 ||
+            assignmentMutation.isPending
+          }
+          className="min-h-10 ml-auto"
+        >
+          {assignmentMutation.isPending
+            ? "Assigning..."
+            : `Assign ${newlyAssignableCount} new ATM${newlyAssignableCount === 1 ? "" : "s"}`}
+        </Button>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full min-w-225 text-sm">

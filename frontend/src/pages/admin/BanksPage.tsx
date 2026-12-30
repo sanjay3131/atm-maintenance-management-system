@@ -1,17 +1,10 @@
 import { useMemo, useState } from "react";
 import { isAxiosError } from "axios";
-import { Landmark, Pencil, Plus, RefreshCw } from "lucide-react";
-import { useNavigate } from "react-router-dom";
-import { toast } from "sonner";
+import { Landmark, Plus, RefreshCw } from "lucide-react";
+import { Link } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import {
   Select,
   SelectContent,
@@ -20,9 +13,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import BankFormDialog from "@/features/banks/components/BankFormDialog";
-import { useDeactivateBank, useUpdateBank } from "@/features/banks/hooks/useBankMutations";
 import { useBanks } from "@/features/banks/hooks/useBanks";
-import type { Bank } from "@/features/banks/types/bank.types";
 import { useAllRegions } from "@/features/users/hooks/useRegionsByBank";
 import { useDistricts } from "@/features/users/hooks/useDistricts";
 
@@ -83,12 +74,9 @@ function BankTableSkeleton() {
 }
 
 export default function BanksPage() {
-  const navigate = useNavigate();
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState(ALL_BANKS);
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [bankToEdit, setBankToEdit] = useState<Bank | null>(null);
-  const [bankToDeactivate, setBankToDeactivate] = useState<Bank | null>(null);
   const params = {
     ...(search.trim() ? { search: search.trim() } : {}),
     ...(statusFilter !== ALL_BANKS
@@ -137,47 +125,6 @@ export default function BanksPage() {
     for (const names of grouped.values()) names.sort((a, b) => a.localeCompare(b));
     return grouped;
   }, [districts]);
-  const deactivateMutation = useDeactivateBank();
-  const updateMutation = useUpdateBank();
-
-  const openCreateDialog = () => {
-    setBankToEdit(null);
-    setDialogOpen(true);
-  };
-
-  const openEditDialog = (bank: Bank) => {
-    setBankToEdit(bank);
-    setDialogOpen(true);
-  };
-
-  const closeFormDialog = (open: boolean) => {
-    setDialogOpen(open);
-    if (!open) setBankToEdit(null);
-  };
-
-  const confirmDeactivation = async () => {
-    if (!bankToDeactivate) return;
-    try {
-      await deactivateMutation.mutateAsync(bankToDeactivate._id);
-      toast.success("Bank deactivated successfully.");
-      setBankToDeactivate(null);
-    } catch (mutationError) {
-      toast.error(getErrorMessage(mutationError));
-    }
-  };
-
-  const activateBank = async (bank: Bank) => {
-    try {
-      await updateMutation.mutateAsync({
-        id: bank._id,
-        data: { isActive: true },
-      });
-      toast.success("Bank activated successfully.");
-    } catch (mutationError) {
-      toast.error(getErrorMessage(mutationError));
-    }
-  };
-
   return (
     <div className="space-y-6 p-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -187,7 +134,7 @@ export default function BanksPage() {
             Manage bank master information used by ATMs.
           </p>
         </div>
-        <Button type="button" onClick={openCreateDialog}>
+        <Button type="button" onClick={() => setDialogOpen(true)}>
           <Plus />
           Add Bank
         </Button>
@@ -285,14 +232,13 @@ export default function BanksPage() {
                       <th className="px-4 py-3 text-left font-medium">Districts</th>
                       <th className="px-4 py-3 text-left font-medium">Contact</th>
                       <th className="px-4 py-3 text-left font-medium">Status</th>
-                      <th className="px-4 py-3 text-right font-medium">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
                     {banks.map((bank) => (
                       <tr key={bank._id} className="border-b last:border-0">
                         <td className="px-4 py-3 font-medium">
-                          {bank.bankName || "Unnamed bank"}
+                          <Link className="text-primary hover:underline" to={`/admin/banks/${bank._id}`}>{bank.bankName || "Unnamed bank"}</Link>
                         </td>
                         <td className="px-4 py-3 font-mono">
                           {bank.bankCode || "—"}
@@ -350,53 +296,6 @@ export default function BanksPage() {
                             {bank.isActive ? "Active" : "Inactive"}
                           </Badge>
                         </td>
-                        <td className="px-4 py-3">
-                          <div className="flex justify-end gap-2">
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              onClick={() =>
-                                navigate(`/admin/banks/${bank._id}`)
-                              }
-                            >
-                              View
-                            </Button>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              onClick={() => openEditDialog(bank)}
-                            >
-                              <Pencil />
-                              Edit
-                            </Button>
-                            {bank.isActive ? (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="destructive"
-                                onClick={() => setBankToDeactivate(bank)}
-                                disabled={deactivateMutation.isPending}
-                              >
-                                Deactivate
-                              </Button>
-                            ) : (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                onClick={() => void activateBank(bank)}
-                                disabled={updateMutation.isPending}
-                              >
-                                {updateMutation.isPending &&
-                                updateMutation.variables?.id === bank._id
-                                  ? "Activating..."
-                                  : "Activate"}
-                              </Button>
-                            )}
-                          </div>
-                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -407,53 +306,11 @@ export default function BanksPage() {
         </Card>
       )}
 
-      <BankFormDialog
+      <BankFormDialog bank={null}
         open={dialogOpen}
-        bank={bankToEdit}
-        onOpenChange={closeFormDialog}
+        onOpenChange={setDialogOpen}
       />
 
-      <Dialog
-        open={Boolean(bankToDeactivate)}
-        onOpenChange={(open) => {
-          if (!deactivateMutation.isPending && !open) {
-            setBankToDeactivate(null);
-          }
-        }}
-      >
-        <DialogContent>
-          <div className="space-y-2">
-            <DialogTitle>Deactivate this bank?</DialogTitle>
-            <DialogDescription>
-              Existing ATMs linked to this bank may prevent deactivation. The
-              bank will be marked inactive and will not be permanently deleted.
-            </DialogDescription>
-          </div>
-          {bankToDeactivate && (
-            <p className="mt-4 text-sm font-medium">
-              {bankToDeactivate.bankName} ({bankToDeactivate.bankCode})
-            </p>
-          )}
-          <div className="mt-6 flex justify-end gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              disabled={deactivateMutation.isPending}
-              onClick={() => setBankToDeactivate(null)}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              disabled={deactivateMutation.isPending}
-              onClick={() => void confirmDeactivation()}
-            >
-              {deactivateMutation.isPending ? "Deactivating..." : "Deactivate"}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }

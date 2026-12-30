@@ -1,3 +1,4 @@
+import EmployeeAvatar from "@/features/employees/components/EmployeeAvatar";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -1731,6 +1732,7 @@ export default function CreateJobForm({
                     key={employee._id}
                     value={employee.userId._id}
                   >
+                    <EmployeeAvatar className="size-7" name={getEmployeeDisplayName(employee)} avatarUrl={employee.userId.avatar?.url} />
                     <span className="font-medium">
                       {getEmployeeDisplayName(employee)}
                     </span>

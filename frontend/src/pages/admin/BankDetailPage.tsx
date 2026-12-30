@@ -1,3 +1,5 @@
+import EmployeeAvatar from "@/features/employees/components/EmployeeAvatar";
+import AssignedPhotos from "@/features/atms/components/AssignedPhotos";
 import { useEffect, useMemo, useState } from "react";
 import { isAxiosError } from "axios";
 import {
@@ -56,7 +58,6 @@ import { useScopedATMs } from "@/features/atms/hooks/useScopedATMs";
 import { getATMDisplayId } from "@/features/atms/atmDisplay.utils";
 import type {
   ATM,
-  ATMEmployee,
   ATMStatus,
 } from "@/features/atms/types/atm.types";
 import { useRegionsByBank } from "@/features/users/hooks/useRegionsByBank";
@@ -196,23 +197,6 @@ function getRegionName(atm: ATM) {
   return typeof atm.regionId === "object" && atm.regionId
     ? atm.regionId.name
     : "Region not assigned";
-}
-
-function getEmployeeLabel(atm: ATM) {
-  const assignedEmployees = (atm.assignedEmployeeId ?? []).filter(
-    (employee): employee is string | ATMEmployee => employee !== null,
-  );
-  if (assignedEmployees.length === 0) return "Not assigned";
-
-  return assignedEmployees
-    .map((employee) => {
-      if (typeof employee === "string") return "Assigned employee";
-      const name = [employee.userId?.firstName, employee.userId?.lastName]
-        .filter(Boolean)
-        .join(" ");
-      return `${employee.employeeCode || "Employee"}${name ? ` — ${name}` : ""}`;
-    })
-    .join(", ");
 }
 
 function getCustomerId(atm: ATM) {
@@ -518,7 +502,7 @@ function ATMRows({
               </td>
               <td className="px-4 py-3">{getDistrictName(atm)}</td>
               <td className="px-4 py-3">{getRegionName(atm)}</td>
-              <td className="px-4 py-3">{getEmployeeLabel(atm)}</td>
+              <td className="px-4 py-3"><AssignedPhotos atm={atm} /></td>
               <td className="px-4 py-3">
                 <Badge variant={getStatusVariant(atm.status)}>
                   {formatStatus(atm.status)}
@@ -974,7 +958,7 @@ export default function BankDetailPage() {
   const inactiveATMs = bankATMs.filter(
     (atm) => atm.status === "INACTIVE",
   ).length;
-  const otherStatusATMs = bankATMs.length - activeATMs - inactiveATMs;
+
 
   return (
     <div className="space-y-6 p-6">
@@ -1236,7 +1220,8 @@ export default function BankDetailPage() {
                   ["Total ATMs", bankATMs.length],
                   ["Active ATMs", activeATMs],
                   ["Inactive ATMs", inactiveATMs],
-                  ["Other ATM statuses", otherStatusATMs],
+                  ["Under maintenance", bankATMs.filter(atm => atm.status === "UNDER_MAINTENANCE").length],
+                  ["Removed", bankATMs.filter(atm => atm.status === "REMOVED").length],
                 ].map(([label, count]) => (
                   <Card key={label}>
                     <CardContent className="p-5">
@@ -2142,6 +2127,7 @@ export default function BankDetailPage() {
                                 className="border-b last:border-0"
                               >
                                 <td className="px-4 py-3 font-medium">
+                                  {employee && <EmployeeAvatar name={getEmployeeName(employee)} avatarUrl={employee.userId?.avatar?.url} className="mr-2 inline-flex size-8" />}
                                   {employee
                                     ? getEmployeeName(employee)
                                     : "Unresolved employee"}
@@ -2670,7 +2656,12 @@ export default function BankDetailPage() {
                                   {atm ? getRegionName(atm) : "Unknown Region"}
                                 </td>
                                 <td className="px-4 py-3">
-                                  {getJobEmployeeName(job)}
+                                  <span className="inline-flex items-center gap-2">
+                            {job.assignedEmployeeId && typeof job.assignedEmployeeId === "object" && (
+                              <EmployeeAvatar className="size-7" name={getJobEmployeeName(job)} avatarUrl={job.assignedEmployeeId.avatar?.url} />
+                            )}
+                            {getJobEmployeeName(job)}
+                          </span>
                                 </td>
                                 <td className="whitespace-nowrap px-4 py-3">
                                   {formatJobWorkType(job.workType)}

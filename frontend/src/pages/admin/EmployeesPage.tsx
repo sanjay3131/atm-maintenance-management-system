@@ -1,6 +1,8 @@
+import EmployeeAvatar from "@/features/employees/components/EmployeeAvatar";
+import { useEmployeePerformance } from "@/features/dashboard/hooks/useEmployeePerformance";
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Eye, Pencil, RefreshCw, UserPlus } from "lucide-react";
+import { RefreshCw, UserPlus } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { useEmployees } from "@/features/employees/hooks/useEmployees";
@@ -80,6 +82,14 @@ export default function EmployeesPage() {
   const [page, setPage] = useState(1);
   const employeesQuery = useEmployees();
   const employees = employeesQuery.data ?? [];
+  const performanceQuery = useEmployeePerformance();
+  const rates = new Map((performanceQuery.data?.performance ?? [])
+    .filter(row => row.totalJobs > 0)
+    .map(row => [row.employeeId, { ...row, rate: 100 * row.completedJobs / row.totalJobs }] as const));
+  const leaders = employees.flatMap(employee => {
+    const result = rates.get(employee.userId?._id ?? "");
+    return result ? [{ employee, result }] : [];
+  }).sort((a, b) => b.result.rate - a.result.rate || b.result.completedJobs - a.result.completedJobs).slice(0, 10);
 
   const normalizedSearch = search.trim().toLocaleLowerCase();
   const filteredEmployees = employees.filter((employee) => {
@@ -281,6 +291,9 @@ export default function EmployeesPage() {
                   ATMs
                 </th>
                 <th scope="col" className="px-4 py-3 text-left">
+                  Job Completion Rate
+                </th>
+                <th scope="col" className="px-4 py-3 text-left">
                   Actions
                 </th>
               </tr>
@@ -288,14 +301,17 @@ export default function EmployeesPage() {
             <tbody>
               {visibleEmployees.map((employee) => {
                 const detailsPath = `/admin/employees/${employee._id}`;
+                const result = rates.get(employee.userId?._id ?? "");
                 const employeeName = getEmployeeName(employee);
                 return (
                   <tr key={employee._id} className="border-b last:border-b-0">
                     <td className="px-4 py-3">
-                      <p className="font-medium">{employeeName}</p>
-                      <p className="text-xs text-muted-foreground">
+                      <Link to={detailsPath} className="flex items-center gap-3 font-medium text-primary hover:underline">
+                        <EmployeeAvatar name={employeeName} avatarUrl={employee.userId?.avatar?.url} />
+                        <span>{employeeName}
+                      <span className="block text-xs text-muted-foreground">
                         {employee.userId?.email ?? "Email unavailable"}
-                      </p>
+                      </span></span></Link>
                     </td>
                     <td className="px-4 py-3 font-medium">
                       {employee.employeeCode}
@@ -312,6 +328,12 @@ export default function EmployeesPage() {
                     </td>
                     <td className="px-4 py-3">
                       {employee.assignedAtmIds?.length ?? 0}
+                    </td>
+                    <td className="min-w-40 px-4 py-3 tabular-nums">
+                      {result ? <>
+                        <div>{result.rate.toFixed(1)}% · {result.completedJobs}/{result.totalJobs}</div>
+                        <progress aria-label={employeeName} className="h-2 w-full accent-emerald-600" max={100} value={result.rate} />
+                      </> : performanceQuery.isError ? "Unavailable" : "—"}
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex flex-wrap gap-2">
@@ -342,26 +364,7 @@ export default function EmployeesPage() {
                             Add ATMs
                           </Button>
                         )}
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          render={<Link to={detailsPath} />}
-                          aria-label={`View ${employeeName}`}
-                        >
-                          <Eye />
-                          <span className="hidden lg:inline">View</span>
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          render={<Link to={`${detailsPath}?edit=true`} />}
-                          aria-label={`Edit ${employeeName}`}
-                        >
-                          <Pencil />
-                          <span className="hidden lg:inline">Edit</span>
-                        </Button>
+
                       </div>
                     </td>
                   </tr>
@@ -414,6 +417,23 @@ export default function EmployeesPage() {
           </div>
         )}
       </Card>
+      {leaders.length > 0 && (
+        <section className="rounded-xl border bg-card p-5">
+          <h2 className="font-semibold">Job Completion Leaderboard · This month</h2>
+          <ol className="mt-4 grid gap-3 md:grid-cols-2">
+            {leaders.map(({employee, result}, index) => (
+              <li key={employee._id}>
+                <Link to={`/admin/employees/${employee._id}`} className="flex items-center gap-3 rounded-lg bg-muted/50 p-3 hover:bg-muted">
+                  <span className="text-muted-foreground">#{index+1}</span>
+                  <EmployeeAvatar name={getEmployeeName(employee)} avatarUrl={employee.userId?.avatar?.url} />
+                  <span className="truncate">{getEmployeeName(employee)}</span>
+                  <strong className="ml-auto">{result.rate.toFixed(1)}%</strong>
+                </Link>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
       <EmployeeInvitationsPanel />
     </main>
   );
