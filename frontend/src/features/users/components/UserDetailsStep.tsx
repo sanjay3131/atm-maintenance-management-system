@@ -15,12 +15,14 @@ interface UserDetailsStepProps {
     onChange: (value: string) => void;
     onRetry: () => void;
   };
+  hidePassword?: boolean;
 }
 
 export default function UserDetailsStep({
   defaultValues,
   onNext,
   customerBank,
+  hidePassword = false,
 }: UserDetailsStepProps) {
   const {
     register,
@@ -123,7 +125,7 @@ export default function UserDetailsStep({
           />
         )}
 
-        {/* Password */}
+        {!hidePassword && (
         <div className="md:col-span-2">
           <label
             htmlFor="user-password"
@@ -151,6 +153,7 @@ export default function UserDetailsStep({
             </p>
           )}
         </div>
+        )}
       </div>
 
       <div className="flex justify-end">

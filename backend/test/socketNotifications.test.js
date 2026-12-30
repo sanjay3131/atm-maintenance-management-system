@@ -6,7 +6,7 @@ import jwt from "jsonwebtoken";
 process.env.JWT_ACCESS_SECRET ??= "socket-test-access-secret";
 
 const [
-  { initSocketServer, closeSocketServer, emitToUser },
+  { initSocketServer, closeSocketServer, emitToUser, disconnectUserSockets },
   { default: User },
   { default: Notification },
   { createNotification },
@@ -44,7 +44,10 @@ User.findById = (id) => ({
 });
 
 const httpServer = http.createServer((req, res) => res.end("ok"));
-initSocketServer(httpServer, { allowedOrigins: [ALLOWED] });
+initSocketServer(httpServer, {
+  allowedOrigins: [ALLOWED],
+  authRevalidationMs: 50,
+});
 await new Promise((r) => httpServer.listen(0, "127.0.0.1", r));
 const port = httpServer.address().port;
 
@@ -220,6 +223,23 @@ test("delivers to every connection of the same user", async (t) => {
   await two.waitFor("notification:new");
   one.ws.close();
   two.ws.close();
+});
+
+test("disconnects only the target user's active sockets", async () => {
+  const target = await connect({ token: sign(ids.a) });
+  const other = await connect({ token: sign(ids.b) });
+
+  assert.equal(disconnectUserSockets(ids.a), true);
+  await target.closed;
+  assert.equal(other.ws.readyState, WebSocket.OPEN);
+});
+
+test("disconnects sockets after the database auth version changes", async () => {
+  users[ids.a].authVersion = 0;
+  const socket = await connect({ token: sign(ids.a) });
+  users[ids.a].authVersion = 1;
+  await socket.closed;
+  users[ids.a].authVersion = 0;
 });
 
 test("publishes versioned domain events only to server-resolved recipients", async () => {

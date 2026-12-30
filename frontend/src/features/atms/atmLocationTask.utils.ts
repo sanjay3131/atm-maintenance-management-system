@@ -1,6 +1,6 @@
 import { isAxiosError } from "axios";
 import type { ATM } from "./types/atm.types";
-import { getATMDisplayId } from "./atmDisplay.utils";
+import { getATMDisplayId } from "./atmDisplay.utils.ts";
 import type {
   ATMLocationTask,
   CreateATMLocationTaskItem,
@@ -451,7 +451,7 @@ export const setManualATMLocationTaskSelection = ({
 
 export const getBulkATMLocationTaskErrorMessage = (
   error: unknown,
-  getATMLabel: (atmId: string) => string = () => "ATM unavailable",
+  getATMLabel: (atmId: string) => string = (atmId) => atmId,
 ) => {
   const message = getLocationTaskActionErrorMessage(error);
   const errors =

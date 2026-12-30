@@ -65,12 +65,12 @@ test("invalidates location request and task families without carrying coordinate
 
   assert.deepEqual(client.calls, [
     ["atm-location-requests"],
+    ["atm-location-tasks"],
     ["atm-location-request", "request-1"],
     ["atm-location-request", "request-2"],
     ["atms"],
     ["atm", "atm-1"],
     ["my-atm-location-requests"],
-    ["atm-location-tasks"],
     ["dashboard-stats"],
     ["dashboard-recent-activity"],
   ]);

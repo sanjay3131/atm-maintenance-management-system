@@ -1,0 +1,91 @@
+.feedback-enter {
+  animation: feedback-enter 420ms ease-out both;
+}
+
+.atm-loading-indicator {
+  opacity: 0.2;
+  animation: atm-indicator-cycle 1.2s ease-in-out infinite;
+}
+
+.atm-loading-indicator--2 {
+  animation-delay: 150ms;
+}
+
+.atm-loading-indicator--3 {
+  animation-delay: 300ms;
+}
+
+.atm-loading-indicator--4 {
+  animation-delay: 450ms;
+}
+
+.atm-status-led {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: atm-led-pulse 1.8s ease-in-out infinite;
+}
+
+.atm-loading-indeterminate {
+  animation: atm-progress-sweep 1.5s ease-in-out infinite;
+}
+
+@keyframes feedback-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes atm-indicator-cycle {
+  0%,
+  72%,
+  100% {
+    opacity: 0.2;
+  }
+  32% {
+    opacity: 1;
+  }
+}
+
+@keyframes atm-led-pulse {
+  0%,
+  100% {
+    opacity: 0.62;
+    transform: scale(0.9);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes atm-progress-sweep {
+  from {
+    transform: translateX(-110%);
+  }
+  to {
+    transform: translateX(270%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .feedback-enter,
+  .atm-loading-indicator,
+  .atm-status-led,
+  .atm-loading-indeterminate {
+    animation: none;
+  }
+
+  .atm-loading-indicator {
+    opacity: 1;
+  }
+
+  .atm-status-led {
+    opacity: 1;
+    transform: none;
+  }
+}

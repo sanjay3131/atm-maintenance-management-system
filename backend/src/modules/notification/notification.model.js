@@ -10,7 +10,13 @@ const notificationSchema = new mongoose.Schema(
     },
     type: {
       type: String,
-      enum: ["amc_overdue", "amc_completed", "amc_generated", "system"],
+      enum: [
+        "amc_overdue",
+        "amc_completed",
+        "amc_generated",
+        "password_reset_request",
+        "system",
+      ],
       required: true,
     },
     title: {

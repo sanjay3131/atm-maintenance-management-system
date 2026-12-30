@@ -1,5 +1,5 @@
+import { validateBackendConfiguration } from "./config/loadBackendEnvironment.js";
 import express from "express";
-import dotenv from "dotenv";
 import cookieParser from "cookie-parser";
 import cors from "cors";
 import helmet from "helmet";
@@ -45,7 +45,7 @@ import errorMiddleware from "./middlewares/error.middleware.js";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-dotenv.config({ path: path.join(__dirname, ".env") });
+validateBackendConfiguration();
 
 const app = express();
 

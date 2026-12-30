@@ -18,13 +18,13 @@ jobs and also there will be outsourced emp  need who did that, freq of cleaing ,
 bank -> bank region -> region -> district
 
 
-emp details , dob, emercency contatc num, family contact num, insurance details -> pol last date, sum ammount, pol num, premium ammount, insurance company , from date and to date , .. blood grp , photo . 
+emp details , dob, emercency contatc num, family contact num, insurance details -> pol last date, sum ammount, pol num, premium ammount, insurance company , from date and to date , .. blood grp , photo . [done]
 
 
 customer code should be bankname/regionname eg:sbikrr001c. 
 
 
-in emp side at assign atm atm should look like in deep view like in atm module . 
+in emp side at assign atm atm should look like in deep view like in atm module . [done]
 
 
 
@@ -52,7 +52,7 @@ superadmin can create admin with email otp .
 hide emp doc id and linked id 
 password reset , once admin press reset password at emp side they can enter new password and use that password .
 
-if attenane date is clicked emp atte a and job details should show . 
+if attenane date is clicked emp atte a and job details should show . [done]
  
 
 

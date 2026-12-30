@@ -18,6 +18,7 @@ import {
   UserCog,
   Bike,
   ListChecks,
+  ShieldCheck,
 } from "lucide-react";
 
 const navItems = [
@@ -25,6 +26,12 @@ const navItems = [
     label: "Dashboard",
     path: "/admin",
     icon: LayoutDashboard,
+  },
+  {
+    label: "Admin Management",
+    path: "/super-admin/admins",
+    icon: ShieldCheck,
+    superAdminOnly: true,
   },
   {
     label: "Employees",
@@ -120,12 +127,16 @@ const navItems = [
 
 export default function AdminSidebar({
   onNavigate,
+  userType,
 }: {
   onNavigate?: () => void;
+  userType?: string;
 }) {
   return (
     <nav className="space-y-1 p-4">
-      {navItems.map((item) => {
+      {navItems
+        .filter((item) => !item.superAdminOnly || userType === "superAdmin")
+        .map((item) => {
         const Icon = item.icon;
 
         return (
@@ -146,7 +157,7 @@ export default function AdminSidebar({
             {item.label}
           </NavLink>
         );
-      })}
+        })}
     </nav>
   );
 }

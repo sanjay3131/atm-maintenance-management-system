@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import {
   EmployeeLanguageContext,
-  readLanguagePreference,
+  readSavedLanguagePreference,
   STORAGE_KEY,
   translate,
   type EmployeeTranslationKey,
@@ -14,7 +14,7 @@ export default function EmployeeLanguageProvider({
 }: {
   children: ReactNode;
 }) {
-  const [language, setLanguageState] = useState(readLanguagePreference);
+  const [language, setLanguageState] = useState(readSavedLanguagePreference);
   const setLanguage = (nextLanguage: EmployeeLanguage) => {
     setLanguageState(nextLanguage);
     try {

@@ -4,10 +4,12 @@ import { cn } from "cn";
 
 type PasswordInputProps = Omit<React.ComponentProps<"input">, "type"> & {
   toggleClassName?: string;
+  hidePasswordLabel?: string;
+  showPasswordLabel?: string;
 };
 
 const PasswordInput = React.forwardRef<HTMLInputElement, PasswordInputProps>(
-  ({ className, disabled, toggleClassName, ...props }, ref) => {
+  ({ className, disabled, toggleClassName, hidePasswordLabel = "Hide password", showPasswordLabel = "Show password", ...props }, ref) => {
     const [isVisible, setIsVisible] = React.useState(false);
     const VisibilityIcon = isVisible ? EyeOff : Eye;
 
@@ -22,7 +24,7 @@ const PasswordInput = React.forwardRef<HTMLInputElement, PasswordInputProps>(
         />
         <button
           type="button"
-          aria-label={isVisible ? "Hide password" : "Show password"}
+          aria-label={isVisible ? hidePasswordLabel : showPasswordLabel}
           aria-pressed={isVisible}
           disabled={disabled}
           onMouseDown={(event) => event.preventDefault()}

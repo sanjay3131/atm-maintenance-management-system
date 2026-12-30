@@ -7,6 +7,31 @@ import {
 
 const isDuplicateKeyError = (error) => error?.code === 11000;
 
+const emitNotification = (notification) => {
+  try {
+    emitToUser(
+      notification.userId,
+      NOTIFICATION_EVENT,
+      toNotificationPayload(notification),
+    );
+  } catch (emitError) {
+    console.error("Notification emit failed:", emitError.message);
+  }
+};
+
+export const persistNotificationsInTransaction = async ({
+  notifications,
+  session,
+}) => {
+  if (!session) throw new TypeError("A database session is required");
+  if (!notifications.length) return [];
+  return Notification.create(notifications, { session });
+};
+
+export const emitPersistedNotifications = (notifications) => {
+  for (const notification of notifications) emitNotification(notification);
+};
+
 /**
  * Persist one notification for one recipient.
  *
@@ -35,15 +60,7 @@ export const createNotification = async ({
       ...(dedupeKey ? { dedupeKey } : {}),
     });
     // Emit only after a successful persist; emit failures never affect the result.
-    try {
-      emitToUser(
-        notification.userId,
-        NOTIFICATION_EVENT,
-        toNotificationPayload(notification),
-      );
-    } catch (emitError) {
-      console.error("Notification emit failed:", emitError.message);
-    }
+    emitNotification(notification);
     return { created: true, duplicate: false, notification };
   } catch (error) {
     if (isDuplicateKeyError(error)) {

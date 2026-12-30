@@ -707,7 +707,10 @@ test("task lifecycle APIs, translated controls, and proposal flows use scoped in
   assert.match(page, /catch \(holdError\)[\s\S]*?toast\.error\(message\)/);
   assert.match(page, /catch \(resumeError\)[\s\S]*?toast\.error\(message\)/);
   assert.match(page, /createATMLocationTaskRequestPayload/);
-  assert.match(page, /queryKey: \["my-atm-location-requests", atmId\]/);
+  assert.match(
+    page,
+    /queryKey:\s*task\.targetType === "BRANCH"\s*\?\s*\["branch-job-location-requests"\]\s*:\s*\["my-atm-location-requests", targetId\]/,
+  );
   assert.match(page, /catch \(startError\)/);
   assert.match(page, /catch \(submitError\)/);
   assert.match(
@@ -927,6 +930,6 @@ test("employee inventory response includes avatar data for the searchable picker
   );
   assert.match(
     employeeController,
-    /Employee\.find\(\)\.populate\(\s*"userId",\s*"firstName lastName email userType status avatar"/,
+    /\.populate\(\s*"userId",\s*"firstName lastName email userType status avatar"\)/,
   );
 });

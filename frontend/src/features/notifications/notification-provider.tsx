@@ -24,6 +24,7 @@ import {
   invalidateRealtimeDomains,
   invalidateRealtimeEvent,
 } from "@/realtime/realtime-events";
+import { getAccessToken } from "@/lib/access-token";
 
 const EMPTY_SNAPSHOT = emptyNotificationSnapshot();
 const EMPTY_LISTENERS = () => () => {};
@@ -77,7 +78,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   const session = useMemo(() => {
     if (!userId) return null;
     return new NotificationSession({
-      getToken: () => localStorage.getItem("accessToken"),
+      getToken: getAccessToken,
       refreshToken: refreshSocketAccessToken,
       createSocket,
       getNotifications,

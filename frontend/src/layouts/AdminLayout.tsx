@@ -143,6 +143,7 @@ export default function AdminLayout() {
             <span className="block px-4 pt-4">Overview</span>
           </p>
           <AdminSidebar
+            userType={user?.userType}
             onNavigate={isDesktop ? undefined : closeMobileSidebar}
           />
         </div>

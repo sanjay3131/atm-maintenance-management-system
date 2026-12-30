@@ -1,4 +1,5 @@
 import express from "express";
+import rateLimit from "express-rate-limit";
 
 import {
   getAllUsers,
@@ -37,8 +38,84 @@ import {
   supervisorStatusSchema,
 } from "./user.validate.js";
 import { validateRequest as validate } from "../../middlewares/validate.middleware.js";
+import { resetTargetParamsSchema } from "./passwordReset.validate.js";
+import {
+  createInvitation,
+  auditUnauthorizedInvitationAttempt,
+  getInvitationStatus,
+  listInvitations,
+  resendInvitation,
+  revokeInvitation,
+} from "./accountInvitation.controller.js";
+import {
+  createInvitationSchema,
+  invitationIdParamsSchema,
+  invitationListQuerySchema,
+} from "./accountInvitation.validate.js";
+import {
+  approveResetRequest,
+  getResetAuthorizationStatus,
+  getResetRequest,
+  grantResetAuthorization,
+  rejectResetRequest,
+  resendResetOtp,
+  retryResetOtpDispatch,
+  renewResetAuthorization,
+  revokeResetAuthorization,
+} from "./passwordReset.controller.js";
+import { passwordResetRequestParamsSchema } from "./passwordReset.validate.js";
 
 const router = express.Router();
+const invitationLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Too many invitation requests. Please try again later.",
+  },
+});
+
+router.post(
+  "/invitations",
+  verifyAccessToken,
+  auditUnauthorizedInvitationAttempt,
+  authorizeRoles("admin", "superAdmin"),
+  invitationLimiter,
+  validateRequest(createInvitationSchema),
+  createInvitation,
+);
+router.get(
+  "/invitations",
+  verifyAccessToken,
+  authorizeRoles("admin", "superAdmin"),
+  validate(invitationListQuerySchema, "query"),
+  listInvitations,
+);
+router.get(
+  "/invitations/:id",
+  verifyAccessToken,
+  authorizeRoles("admin", "superAdmin"),
+  validate(invitationIdParamsSchema, "params"),
+  getInvitationStatus,
+);
+router.post(
+  "/invitations/:id/resend",
+  verifyAccessToken,
+  authorizeRoles("admin", "superAdmin"),
+  invitationLimiter,
+  validate(invitationIdParamsSchema, "params"),
+  resendInvitation,
+);
+router.post(
+  "/invitations/:id/revoke",
+  verifyAccessToken,
+  authorizeRoles("admin", "superAdmin"),
+  validate(invitationIdParamsSchema, "params"),
+  revokeInvitation,
+);
+
 // get all users
 router.get(
   "/supervisors",
@@ -112,6 +189,70 @@ router.patch(
   validate(supervisorIdParamsSchema, "params"),
   validateRequest(supervisorStatusSchema),
   updateSupervisorStatus,
+);
+
+router.get(
+  "/:id/password-reset/requests/:requestId",
+  verifyAccessToken,
+  authorizeRoles("superAdmin"),
+  validate(passwordResetRequestParamsSchema, "params"),
+  getResetRequest,
+);
+router.post(
+  "/:id/password-reset/requests/:requestId/approve",
+  verifyAccessToken,
+  authorizeRoles("superAdmin"),
+  validate(passwordResetRequestParamsSchema, "params"),
+  approveResetRequest,
+);
+router.post(
+  "/:id/password-reset/requests/:requestId/reject",
+  verifyAccessToken,
+  authorizeRoles("superAdmin"),
+  validate(passwordResetRequestParamsSchema, "params"),
+  rejectResetRequest,
+);
+router.post(
+  "/:id/password-reset/retry",
+  verifyAccessToken,
+  authorizeRoles("superAdmin"),
+  validate(resetTargetParamsSchema, "params"),
+  retryResetOtpDispatch,
+);
+router.post(
+  "/:id/password-reset/resend",
+  verifyAccessToken,
+  authorizeRoles("superAdmin"),
+  validate(resetTargetParamsSchema, "params"),
+  resendResetOtp,
+);
+router.post(
+  "/:id/password-reset/authorize",
+  verifyAccessToken,
+  authorizeRoles("superAdmin"),
+  validate(resetTargetParamsSchema, "params"),
+  grantResetAuthorization,
+);
+router.get(
+  "/:id/password-reset/status",
+  verifyAccessToken,
+  authorizeRoles("superAdmin"),
+  validate(resetTargetParamsSchema, "params"),
+  getResetAuthorizationStatus,
+);
+router.post(
+  "/:id/password-reset/renew",
+  verifyAccessToken,
+  authorizeRoles("superAdmin"),
+  validate(resetTargetParamsSchema, "params"),
+  renewResetAuthorization,
+);
+router.post(
+  "/:id/password-reset/revoke",
+  verifyAccessToken,
+  authorizeRoles("superAdmin"),
+  validate(resetTargetParamsSchema, "params"),
+  revokeResetAuthorization,
 );
 
 // get user by id

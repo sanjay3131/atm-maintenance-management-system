@@ -13,7 +13,7 @@ export interface UserDetailsForm {
   lastName: string;
   email: string;
   phoneNumber: string;
-  password: string;
+  password?: string;
 }
 
 export interface EmployeeDetailsForm {

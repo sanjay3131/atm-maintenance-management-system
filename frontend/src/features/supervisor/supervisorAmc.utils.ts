@@ -1,4 +1,4 @@
-import { getATMDisplayId } from "@/features/atms/atmDisplay.utils";
+import { getATMDisplayId } from "../atms/atmDisplay.utils.ts";
 import type {
   SupervisorAMCListQuery,
   SupervisorAmcStatus,

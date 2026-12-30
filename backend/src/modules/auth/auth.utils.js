@@ -1,3 +1,4 @@
+import "../../config/loadBackendEnvironment.js";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 
@@ -24,6 +25,7 @@ const generateAccessToken = (user) => {
       id: user._id.toString(),
       email: user.email,
       userType: user.userType,
+      authVersion: user.authVersion ?? 0,
     },
     accessSecret,
     {
@@ -38,6 +40,7 @@ const generateRefreshToken = (user) => {
       id: user._id.toString(),
       email: user.email,
       userType: user.userType,
+      authVersion: user.authVersion ?? 0,
     },
     refreshSecret,
     {

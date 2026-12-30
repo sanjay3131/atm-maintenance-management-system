@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   useSupervisorEmployeeAttendance: vi.fn(),
   useSupervisorEmployeeJobs: vi.fn(),
   useSupervisorEmployeeAMC: vi.fn(),
+  useEmployeeWorkHistory: vi.fn(),
 }));
 
 vi.mock("@/features/attendance/hooks/useAdminAttendance", () => ({
@@ -50,6 +51,10 @@ vi.mock("@/features/supervisor/hooks/useSupervisorEmployeeHistory", () => ({
   useSupervisorEmployeeAttendance: mocks.useSupervisorEmployeeAttendance,
   useSupervisorEmployeeJobs: mocks.useSupervisorEmployeeJobs,
   useSupervisorEmployeeAMC: mocks.useSupervisorEmployeeAMC,
+}));
+
+vi.mock("@/features/employees/hooks/useEmployeeWorkHistory", () => ({
+  useEmployeeWorkHistory: mocks.useEmployeeWorkHistory,
 }));
 
 vi.mock("@/features/employee-portal/i18n", () => ({
@@ -296,6 +301,21 @@ describe("attendance status displays", () => {
       isError: false,
       isFetching: false,
       isLoading: false,
+      refetch: vi.fn(),
+    });
+    mocks.useEmployeeWorkHistory.mockReturnValue({
+      data: {
+        records: [],
+        pagination: {
+          page: 1,
+          limit: 20,
+          total: 0,
+          totalPages: 0,
+        },
+      },
+      isLoading: false,
+      isError: false,
+      error: null,
       refetch: vi.fn(),
     });
 

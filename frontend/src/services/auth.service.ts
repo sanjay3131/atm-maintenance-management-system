@@ -1,4 +1,4 @@
-import api from "@/lib/axios";
+import api, { loginApi } from "@/lib/axios";
 
 export interface LoginPayload {
   email: string;
@@ -6,7 +6,7 @@ export interface LoginPayload {
 }
 
 export const loginAdmin = async (payload: LoginPayload) => {
-  const response = await api.post("/auth/login", payload);
+  const response = await loginApi.post("/auth/login", payload);
 
   return response.data.data;
 };

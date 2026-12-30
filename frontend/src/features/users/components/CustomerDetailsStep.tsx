@@ -2,6 +2,7 @@ import { useForm } from "react-hook-form";
 import type { Bank } from "@/features/banks/types/bank.types";
 import BankSelectField from "./BankSelectField";
 import type { CustomerDetailsForm } from "../types/user.types";
+import { PasswordInput } from "@/components/ui/password-input";
 
 interface CustomerDetailsStepProps {
   defaultValues: CustomerDetailsForm;
@@ -16,6 +17,8 @@ interface CustomerDetailsStepProps {
   isBanksError: boolean;
   onRetryBanks: () => void;
   isCreating?: boolean;
+  password?: string;
+  onPasswordChange?: (value: string) => void;
 }
 
 export default function CustomerDetailsStep({
@@ -28,6 +31,8 @@ export default function CustomerDetailsStep({
   isBanksError,
   onRetryBanks,
   isCreating = false,
+  password,
+  onPasswordChange,
 }: CustomerDetailsStepProps) {
   const {
     register,
@@ -148,6 +153,19 @@ export default function CustomerDetailsStep({
             onRetry={onRetryBanks}
           />
         </div>
+        {onPasswordChange && (
+          <div className="md:col-span-2">
+            <label className="mb-1 block text-sm font-medium">Password</label>
+            <PasswordInput
+              value={password ?? ""}
+              onChange={(event) => onPasswordChange(event.target.value)}
+              required
+              minLength={8}
+              autoComplete="new-password"
+              className="w-full rounded-md border px-3 py-2"
+            />
+          </div>
+        )}
       </div>
 
       <div className="flex justify-between">

@@ -6,6 +6,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { useEmployees } from "@/features/employees/hooks/useEmployees";
 import CreateUserWizard from "@/features/users/components/CreateUserWizard";
 import type { Employee } from "@/services/employee.service";
+import EmployeeInvitationsPanel from "@/features/admin-management/components/EmployeeInvitationsPanel";
 
 const PAGE_SIZES = [10, 25, 50, 100];
 
@@ -154,6 +155,11 @@ export default function EmployeesPage() {
             </Button>
           </CardContent>
         </Card>
+        <Card className="shadow-none">
+          <CardContent className="p-4 sm:p-6">
+            <EmployeeInvitationsPanel />
+          </CardContent>
+        </Card>
       </main>
     );
   }
@@ -177,7 +183,7 @@ export default function EmployeesPage() {
         </div>
         <Button type="button" onClick={() => setShowCreateUser(true)}>
           <UserPlus />
-          Create User
+          Invite Employee
         </Button>
       </div>
 
@@ -408,6 +414,7 @@ export default function EmployeesPage() {
           </div>
         )}
       </Card>
+      <EmployeeInvitationsPanel />
     </main>
   );
 }

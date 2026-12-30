@@ -1,6 +1,10 @@
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { lazy, Suspense } from "react";
+import { BrowserRouter, Navigate, Outlet, Route, Routes } from "react-router-dom";
+import { useAuth } from "@/features/auth/auth-context";
 
 import LoginPage from "@/pages/auth/LoginPage";
+import AccountSetupPage from "@/pages/auth/AccountSetupPage";
+import ForgotPasswordPage from "@/pages/auth/ForgotPasswordPage";
 import AdminDashboardPage from "@/pages/admin/AdminDashboardPage";
 import SupervisorDashboardPage from "@/pages/supervisor/SupervisorDashboardPage";
 import SupervisorEmployeesPage from "@/pages/supervisor/SupervisorEmployeesPage";
@@ -68,19 +72,48 @@ import {
   CustomerJobsPage,
   CustomerReportsPage,
 } from "@/pages/customer/CustomerPortalPages";
-import { getRoleHomePath } from "@/pages/auth/LoginPage";
-import { useAuth } from "@/features/auth/auth-context";
+import { getRoleHomePath } from "@/features/auth/role-home-path";
+import AuthInitializationGate from "@/components/feedback/AuthInitializationGate";
+import AppLoadingScreen from "@/components/feedback/AppLoadingScreen";
+import NotFoundPage from "@/components/feedback/NotFoundPage";
+import {
+  AppRouteHistoryProvider,
+  RememberValidAppRoute,
+} from "@/routes/AppRouteHistory";
+import { PublicAuthLanguageProvider } from "@/features/public-auth/public-auth-i18n";
+
+const AdminManagementPage = lazy(
+  () => import("@/pages/super-admin/AdminManagementPage"),
+);
+const AdminManagementDetailsPage = lazy(
+  () => import("@/pages/super-admin/AdminManagementDetailsPage"),
+);
 
 export default function App() {
   return (
     <BrowserRouter>
-      <Routes>
-        <Route path="/login" element={<LoginPage />} />
+      <AuthInitializationGate>
+        <AuthenticatedApplication />
+      </AuthInitializationGate>
+    </BrowserRouter>
+  );
+}
 
-        <Route
-          element={<ProtectedRoute allowedRoles={["admin", "superAdmin"]} />}
-        >
-          <Route element={<AdminLayout />}>
+function AuthenticatedApplication() {
+  return (
+    <AppRouteHistoryProvider>
+      <Routes>
+        <Route element={<RememberValidAppRoute />}>
+          <Route element={<PublicAuthLanguageProvider><Outlet /></PublicAuthLanguageProvider>}>
+            <Route path="/login" element={<LoginPage />} />
+            <Route path="/account-setup" element={<AccountSetupPage />} />
+            <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+          </Route>
+
+          <Route
+            element={<ProtectedRoute allowedRoles={["admin", "superAdmin"]} />}
+          >
+            <Route element={<AdminLayout />}>
             <Route path="/admin" element={<AdminDashboardPage />} />
             <Route path="/admin/attendance" element={<AdminAttendancePage />} />
             <Route
@@ -165,11 +198,48 @@ export default function App() {
               path="/admin/complaints/:id"
               element={<ComplaintDetailsPage />}
             />
+            </Route>
           </Route>
-        </Route>
 
-        <Route element={<ProtectedRoute allowedRoles={["supervisor"]} />}>
-          <Route element={<SupervisorLayout />}>
+          <Route element={<ProtectedRoute allowedRoles={["superAdmin"]} />}>
+            <Route element={<AdminLayout />}>
+              <Route
+                path="/super-admin/admins"
+                element={
+                  <Suspense
+                    fallback={
+                      <div className="p-6">
+                        <p role="status" className="text-sm text-muted-foreground">
+                          Loading Admin Management…
+                        </p>
+                      </div>
+                    }
+                  >
+                    <AdminManagementPage />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="/super-admin/admins/:adminId"
+                element={
+                  <Suspense
+                    fallback={
+                      <div className="p-6">
+                        <p role="status" className="text-sm text-muted-foreground">
+                          Loading Admin details…
+                        </p>
+                      </div>
+                    }
+                  >
+                    <AdminManagementDetailsPage />
+                  </Suspense>
+                }
+              />
+            </Route>
+          </Route>
+
+          <Route element={<ProtectedRoute allowedRoles={["supervisor"]} />}>
+            <Route element={<SupervisorLayout />}>
             <Route path="/supervisor" element={<SupervisorDashboardPage />} />
             <Route
               path="/supervisor/attendance"
@@ -193,17 +263,17 @@ export default function App() {
               path="/supervisor/amc/:amcId"
               element={<SupervisorAMCDetailsPage />}
             />
+            </Route>
           </Route>
-        </Route>
 
-        <Route element={<ProtectedRoute allowedRoles={["employee"]} />}>
-          <Route
-            element={
-              <EmployeeLanguageProvider>
-                <EmployeeLayout />
-              </EmployeeLanguageProvider>
-            }
-          >
+          <Route element={<ProtectedRoute allowedRoles={["employee"]} />}>
+            <Route
+              element={
+                <EmployeeLanguageProvider>
+                  <EmployeeLayout />
+                </EmployeeLanguageProvider>
+              }
+            >
             <Route path="/employee" element={<EmployeeDashboardPage />} />
             <Route
               path="/employee/attendance"
@@ -224,11 +294,11 @@ export default function App() {
               path="/employee/jobs/:jobId"
               element={<EmployeeJobDetailsView />}
             />
+            </Route>
           </Route>
-        </Route>
 
-        <Route element={<ProtectedRoute allowedRoles={["customer"]} />}>
-          <Route element={<CustomerPortalLayout />}>
+          <Route element={<ProtectedRoute allowedRoles={["customer"]} />}>
+            <Route element={<CustomerPortalLayout />}>
             <Route path="/customer" element={<CustomerDashboardPage />} />
             <Route path="/customer/atms" element={<CustomerATMsPage />} />
             <Route
@@ -246,21 +316,22 @@ export default function App() {
               path="/customer/amcs/:amcId"
               element={<CustomerAMCDetailsPage />}
             />
+            </Route>
           </Route>
-        </Route>
 
-        <Route path="/" element={<HomeRedirect />} />
-        <Route path="*" element={<Navigate to="/login" replace />} />
+          <Route path="/" element={<HomeRedirect />} />
+        </Route>
+        <Route path="*" element={<NotFoundPage />} />
       </Routes>
-    </BrowserRouter>
+    </AppRouteHistoryProvider>
   );
 }
 
 function HomeRedirect() {
-  const { user, isLoading } = useAuth();
+  const { user, isLoading, hasCompletedInitialAuthentication } = useAuth();
 
-  if (isLoading) {
-    return <div>Loading...</div>;
+  if (isLoading && !hasCompletedInitialAuthentication) {
+    return <AppLoadingScreen />;
   }
 
   if (!user) {

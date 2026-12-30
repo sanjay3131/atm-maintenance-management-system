@@ -1,8 +1,6 @@
+import "./loadBackendEnvironment.js";
 import mongoose from "mongoose";
-import dotenv from "dotenv";
 import { validateMongoDatabaseTarget } from "./databaseTarget.js";
-
-dotenv.config();
 
 const connectDb = async () => {
   const expectedDatabase = process.env.MONGODB_EXPECTED_DATABASE;

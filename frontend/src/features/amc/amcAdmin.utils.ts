@@ -1,4 +1,4 @@
-import { getATMDisplayId } from "@/features/atms/atmDisplay.utils";
+import { getATMDisplayId } from "../atms/atmDisplay.utils.ts";
 import type { AdminAMCRecord, AMCStatus } from "@/services/amc.service";
 
 export const ADMIN_AMC_STATUSES: AMCStatus[] = [

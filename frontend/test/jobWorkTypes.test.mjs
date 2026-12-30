@@ -21,7 +21,7 @@ const validForm = {
   atmId: "64b000000000000000000001",
 };
 
-test("create form requires exactly the reference selected by the target type", () => {
+test("create form requires its target reference and permits linked branch complaints", () => {
   const validBranchForm = {
     title: "Branch work order",
     targetType: "BRANCH",
@@ -61,7 +61,8 @@ test("create form requires exactly the reference selected by the target type", (
       ...validBranchForm,
       complaintId: "64b000000000000000000003",
     }).success,
-    false,
+    true,
+    // Branch jobs may be linked to a complaint; only ATM/branch targets are exclusive.
   );
 });
 

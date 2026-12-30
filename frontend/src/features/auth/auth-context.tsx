@@ -11,6 +11,11 @@ import axios from "axios";
 import { useQueryClient } from "@tanstack/react-query";
 import { wasAuthCleanupHandled } from "@/lib/axios";
 import {
+  clearAccessToken,
+  getAccessToken,
+  storeAccessToken,
+} from "@/lib/access-token";
+import {
   getCurrentUser,
   loginAdmin,
   logout as logoutUser,
@@ -31,6 +36,7 @@ interface AuthContextType {
   user: User | null;
   accessToken: string | null;
   isLoading: boolean;
+  hasCompletedInitialAuthentication: boolean;
   initializationError: string | null;
   login: (payload: LoginPayload) => Promise<User>;
   logout: () => Promise<void>;
@@ -43,10 +49,12 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [user, setUser] = useState<User | null>(null);
-  const [accessToken, setAccessToken] = useState<string | null>(
-    localStorage.getItem("accessToken"),
+  const [accessToken, setAccessTokenState] = useState<string | null>(
+    getAccessToken(),
   );
   const [isLoading, setIsLoading] = useState(true);
+  const [hasCompletedInitialAuthentication, setHasCompletedInitialAuthentication] =
+    useState(false);
   const [initializationError, setInitializationError] = useState<string | null>(
     null,
   );
@@ -54,15 +62,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const restoreSession = useCallback(async () => {
     try {
-      let token = localStorage.getItem("accessToken");
+      let token = getAccessToken();
 
       if (!token) {
         const refreshData = await refreshAccessToken();
 
         const newToken = refreshData.accessToken;
+        if (typeof newToken !== "string" || !newToken) {
+          throw new Error("Access token refresh returned no token");
+        }
 
-        localStorage.setItem("accessToken", newToken);
-        setAccessToken(newToken);
+        storeAccessToken(newToken);
+        setAccessTokenState(newToken);
 
         token = newToken;
       }
@@ -70,7 +81,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const userData = await getCurrentUser();
 
       queryClient.clear();
-      setAccessToken(localStorage.getItem("accessToken"));
+      setAccessTokenState(getAccessToken());
       setUser(userData.user);
       setInitializationError(null);
     } catch (error: unknown) {
@@ -83,16 +94,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const isAuthenticationFailure = status === 401 || status === 403;
 
       if (isAuthenticationFailure) {
-        if (
-          !wasAuthCleanupHandled(error) &&
-          localStorage.getItem("accessToken")
-        ) {
-          localStorage.removeItem("accessToken");
+        if (!wasAuthCleanupHandled(error)) {
+          clearAccessToken();
         }
-        setAccessToken(null);
+        setAccessTokenState(null);
         setInitializationError("Your session is no longer valid. Please sign in.");
       } else {
-        setAccessToken(localStorage.getItem("accessToken"));
+        setAccessTokenState(getAccessToken());
         setInitializationError(
           status && status >= 500
             ? "The authentication service is temporarily unavailable. Please retry."
@@ -101,6 +109,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     } finally {
       setIsLoading(false);
+      setHasCompletedInitialAuthentication(true);
     }
   }, [queryClient]);
 
@@ -124,6 +133,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [restoreSession]);
 
   useEffect(() => {
+    localStorage.removeItem("accessToken");
     void retryAuthentication();
   }, [retryAuthentication]);
 
@@ -131,9 +141,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const data = await loginAdmin(payload);
 
     queryClient.clear();
-    localStorage.setItem("accessToken", data.accessToken);
+    storeAccessToken(data.accessToken);
 
-    setAccessToken(data.accessToken);
+    setAccessTokenState(data.accessToken);
     setUser(data.user);
     setInitializationError(null);
 
@@ -145,8 +155,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await logoutUser();
     } finally {
       queryClient.clear();
+      clearAccessToken();
       localStorage.removeItem("accessToken");
-      setAccessToken(null);
+      setAccessTokenState(null);
       setUser(null);
       setInitializationError(null);
     }
@@ -158,8 +169,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (typeof token !== "string" || !token) {
       throw new Error("Access token refresh returned no token");
     }
-    localStorage.setItem("accessToken", token);
-    setAccessToken(token);
+    storeAccessToken(token);
+    setAccessTokenState(token);
     return token;
   }, []);
 
@@ -169,6 +180,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         user,
         accessToken,
         isLoading,
+        hasCompletedInitialAuthentication,
         initializationError,
         login,
         logout,

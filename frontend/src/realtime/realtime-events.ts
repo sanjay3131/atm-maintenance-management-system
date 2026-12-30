@@ -116,7 +116,7 @@ const jobQueryKeys = (event: RealtimeEvent): QueryKey[] => [
 const locationQueryKeys = (event: RealtimeEvent): QueryKey[] => [
   ["atm-location-requests"],
   ["atm-location-tasks"],
-  ["branches"],
+  ...(typeof event.data.branchId === "string" ? [["branches"]] : []),
   ...(event.entityType === "atm-location-request"
     ? [["atm-location-request", event.entityId] as QueryKey]
     : []),

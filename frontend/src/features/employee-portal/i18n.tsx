@@ -1,6 +1,16 @@
 import { createContext, useContext } from "react";
 
 export const employeeEnglish = {
+  "Field Service Management": "Field Service Management",
+  "Initializing your workspace…": "Initializing your workspace…",
+  "Please wait while we get everything ready.":
+    "Please wait while we get everything ready.",
+  "Oops! Page out of service.": "Oops! Page out of service.",
+  "The page you're looking for may have been moved, removed or doesn't exist.":
+    "The page you're looking for may have been moved, removed or doesn't exist.",
+  "Return to Dashboard": "Return to Dashboard",
+  "Go Back": "Go Back",
+  "Out of Service": "Out of Service",
   "Employee portal": "Employee portal",
   "ATM Maintenance": "ATM Maintenance",
   "Employee Dashboard": "Employee Dashboard",
@@ -1135,6 +1145,16 @@ export type EmployeeTranslationKey = keyof typeof employeeEnglish;
 type Dictionary = Record<EmployeeTranslationKey, string>;
 
 const employeeTamil: Dictionary = {
+  "Field Service Management": "களப் பணி சேவை மேலாண்மை",
+  "Initializing your workspace…": "உங்கள் பணித்தளம் தயாராகிறது…",
+  "Please wait while we get everything ready.":
+    "அனைத்தும் தயாராகும் வரை காத்திருக்கவும்.",
+  "Oops! Page out of service.": "மன்னிக்கவும்! இந்தப் பக்கம் கிடைக்கவில்லை.",
+  "The page you're looking for may have been moved, removed or doesn't exist.":
+    "நீங்கள் தேடும் பக்கம் மாற்றப்பட்டிருக்கலாம், நீக்கப்பட்டிருக்கலாம் அல்லது இல்லாமல் இருக்கலாம்.",
+  "Return to Dashboard": "முகப்புப் பக்கத்திற்குச் செல்லவும்",
+  "Go Back": "பின்னால் செல்லவும்",
+  "Out of Service": "சேவையில் இல்லை",
   "Employee portal": "பணியாளர் தளம்",
   "ATM Maintenance": "ATM பராமரிப்பு",
   "Employee Dashboard": "பணியாளர் முகப்பு",
@@ -2300,9 +2320,19 @@ export const EmployeeLanguageContext =
 
 export function readLanguagePreference(): EmployeeLanguage {
   try {
-    return window.localStorage.getItem(STORAGE_KEY) === "en" ? "en" : "ta";
+    const preference = window.localStorage.getItem(STORAGE_KEY);
+    return preference === "ta" ? "ta" : "en";
   } catch {
-    return "ta";
+    return "en";
+  }
+}
+
+export function readSavedLanguagePreference(): EmployeeLanguage {
+  try {
+    const preference = window.localStorage.getItem(STORAGE_KEY);
+    return preference === "ta" || preference === "en" ? preference : "en";
+  } catch {
+    return "en";
   }
 }
 

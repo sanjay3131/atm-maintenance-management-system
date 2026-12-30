@@ -23,7 +23,7 @@ const userSchema = z.object({
   phoneNumber: z.string().trim().min(10, "Phone number is required"),
 });
 
-const employeeSchema = z.object({
+export const employeeSchema = z.object({
   designation: z.string().trim().min(2, "Designation is required"),
 
   department: z.string().trim().min(2, "Department is required"),

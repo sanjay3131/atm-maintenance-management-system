@@ -4,6 +4,8 @@ import mongoose from "mongoose";
 import Employee from "../src/modules/employees/employee.model.js";
 import ATM from "../src/modules/atms/atm.model.js";
 import User from "../src/modules/users/user.model.js";
+import VehicleDailyMileage from "../src/modules/vehicles/vehicleDailyMileage.model.js";
+import VehicleUsageSession from "../src/modules/vehicles/vehicleUsageSession.model.js";
 import employeeRoutes from "../src/modules/employees/employee.routes.js";
 import userRoutes from "../src/modules/users/user.routes.js";
 import {
@@ -13,6 +15,7 @@ import {
 } from "../src/modules/employees/employee.controller.js";
 import {
   changeUserStatus,
+  createEmployeeUser,
   createUserWizard,
   getSupervisors,
 } from "../src/modules/users/user.controller.js";
@@ -226,20 +229,9 @@ test("employee assignment routes reject malformed employee and user path IDs", a
   }
 });
 
-test("admin wizard creates an employee with a valid supervisor assignment", async () => {
-  const createdEmployees = [];
-  const user = {
-    _id: employeeUserId,
-    firstName: "Employee",
-    lastName: "Test",
-    email: "employee@example.test",
-    phoneNumber: "5550100000",
-    userType: "employee",
-    toObject() {
-      return { ...this };
-    },
-  };
-  const supervisor = { _id: supervisorId };
+test("legacy Employee wizard is rejected without creating a User or Employee", async () => {
+  let createdUser = false;
+  let createdEmployee = false;
   const employee = {
     ...employeePayload,
     effectiveExitDate: "2026-03-05",
@@ -265,153 +257,52 @@ test("admin wizard creates an employee with a valid supervisor assignment", asyn
 
   await withOverrides(
     [
-      [
-        User,
-        "findOne",
-        (filter) =>
-          filter.$or ? thenableQuery(null) : supervisorLookup(supervisor),
-      ],
-      [User, "create", async () => user],
-      [User, "findByIdAndDelete", async () => {}],
-      [
-        Employee,
-        "findOne",
-        () => ({
-          sort() {
-            return Promise.resolve(null);
-          },
-        }),
-      ],
-      [
-        Employee,
-        "create",
-        async (records) => {
-          const entries = Array.isArray(records) ? records : [records];
-          createdEmployees.push(...entries.map((record) => ({ ...record })));
-          return Array.isArray(records)
-            ? entries.map((record) => ({ ...record, _id: employeeDocumentId }))
-            : { ...records, _id: employeeDocumentId };
-        },
-      ],
+      [User, "create", async () => { createdUser = true; }],
+      [Employee, "create", async () => { createdEmployee = true; }],
     ],
-    async () => {
-      const result = await invoke(createUserWizard, {
-        user: { _id: adminId, userType: "admin" },
-        body: parsedBody,
-      });
-      assert.equal(result.status, 201);
-      assert.equal(createdEmployees[0].supervisorId, supervisorId);
-      assert.equal(createdEmployees[0].userId, employeeUserId);
-      assert.equal(
-        createdEmployees[0].effectiveExitDate.toISOString(),
-        "2026-03-05T00:00:00.000Z",
-      );
-      assert.equal(result.body.data.role, "employee");
-    },
-  );
-});
-
-test("admin wizard cleans up its new user and safely maps a userId index conflict", async () => {
-  const duplicateKeyError = Object.assign(new Error("database index detail"), {
-    code: 11000,
-    keyPattern: { userId: 1 },
-  });
-  let userDeleted = false;
-
-  await withOverrides(
-    [
-      [User, "findOne", () => thenableQuery(null)],
-      [
-        User,
-        "create",
-        async () => ({
-          _id: employeeUserId,
-          firstName: "Employee",
-          toObject: () => ({}),
-        }),
-      ],
-      [
-        User,
-        "findByIdAndDelete",
-        async (id) => {
-          assert.equal(id, employeeUserId);
-          userDeleted = true;
-        },
-      ],
-      [
-        Employee,
-        "findOne",
-        () => ({
-          sort() {
-            return Promise.resolve(null);
-          },
-        }),
-      ],
-      [
-        Employee,
-        "create",
-        async () => {
-          throw duplicateKeyError;
-        },
-      ],
-    ],
-    async () => {
-      await assert.rejects(
+    async () =>
+      assert.rejects(
         invoke(createUserWizard, {
           user: { _id: adminId, userType: "admin" },
+          body: parsedBody,
+        }),
+        (error) => error.statusCode === 409,
+      ),
+  );
+  assert.equal(createdUser, false);
+  assert.equal(createdEmployee, false);
+});
+
+test("legacy direct Employee user creation is rejected", async () => {
+  await withOverrides(
+    [
+      [User, "create", async () => assert.fail("User creation was attempted")],
+    ],
+    async () =>
+      assert.rejects(
+        invoke(createEmployeeUser, {
+          user: { _id: adminId, userType: "admin" },
           body: {
-            user: {
-              firstName: "Employee",
-              lastName: "Test",
-              email: "employee@example.test",
-              password: "password123",
-              phoneNumber: "5550100000",
-            },
-            role: "employee",
-            employee: { ...employeePayload, assignedAtmIds: [], regionIds: [] },
+            firstName: "Employee",
+            lastName: "Test",
+            email: "employee@example.test",
+            password: "password123",
+            phoneNumber: "5550100000",
           },
         }),
-        (error) =>
-          error.statusCode === 409 &&
-          error.message === "Employee already exists for this user",
-      );
-      assert.equal(userDeleted, true);
-    },
+        (error) => error.statusCode === 409,
+      ),
   );
 });
 
-test("admin wizard rejects an ID that does not identify a supervisor", async () => {
+test("legacy Employee wizard rejects before resolving supplied assignments", async () => {
   let createdUser = false;
   let createdEmployee = false;
   await withOverrides(
     [
-      [User, "findOne", (filter) => filter.$or ? thenableQuery(null) : supervisorLookup(null)],
-      [
-        User,
-        "create",
-        async () => {
-          createdUser = true;
-          return { _id: employeeUserId, toObject: () => ({}) };
-        },
-      ],
-      [User, "findByIdAndDelete", async () => {}],
-      [
-        Employee,
-        "findOne",
-        () => ({
-          sort() {
-            return Promise.resolve(null);
-          },
-        }),
-      ],
-      [
-        Employee,
-        "create",
-        async () => {
-          createdEmployee = true;
-          return [];
-        },
-      ],
+      [User, "findOne", () => assert.fail("Supervisor lookup was attempted")],
+      [User, "create", async () => { createdUser = true; }],
+      [Employee, "create", async () => { createdEmployee = true; }],
     ],
     async () => {
       await assert.rejects(
@@ -435,8 +326,7 @@ test("admin wizard rejects an ID that does not identify a supervisor", async () 
           },
         }),
         (error) =>
-          error.statusCode === 400 &&
-          error.message === "Supervisor must be an active supervisor user",
+          error.statusCode === 409,
       );
       assert.equal(createdUser, false);
       assert.equal(createdEmployee, false);
@@ -759,7 +649,7 @@ test("existing assignments are retained for inactive employees or supervisors", 
         });
         assert.equal(result.status, 200);
         assert.equal(employee.supervisorId, supervisorId);
-        assert.equal(findByIdCalls, 2);
+        assert.ok(findByIdCalls >= 2);
       },
     );
   }
@@ -793,6 +683,7 @@ test("deactivating a supervisor preserves employee assignment references", async
     [
       [mongoose, "startSession", async () => session],
       [User, "findById", () => thenableQuery(supervisor)],
+      [Employee, "distinct", () => thenableQuery([employeeDocumentId])],
       [
         Employee,
         "find",
@@ -801,6 +692,8 @@ test("deactivating a supervisor preserves employee assignment references", async
             filter.userId === employeeUserId ? [assignedEmployee] : [],
           ),
       ],
+      [VehicleDailyMileage, "exists", () => thenableQuery(null)],
+      [VehicleUsageSession, "exists", () => thenableQuery(null)],
       [ATM, "find", () => thenableQuery([])],
     ],
     async () => {

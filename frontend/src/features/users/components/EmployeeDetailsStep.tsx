@@ -203,6 +203,11 @@ export default function EmployeeDetailsStep({
           Enter the employee-specific information.
         </p>
       </div>
+      <p className="rounded-md border bg-muted/40 p-3 text-sm text-muted-foreground">
+        Sending this form creates an employee invitation, not an active account.
+        The employee will verify their email and choose their own password; the
+        account remains inactive until setup and activation complete.
+      </p>
 
       <div className="grid gap-4 md:grid-cols-2">
         {/* Designation */}
@@ -560,7 +565,8 @@ export default function EmployeeDetailsStep({
           <input
             type="number"
             {...register("salary", {
-              valueAsNumber: true,
+              setValueAs: (value) =>
+                value === "" ? undefined : Number(value),
               min: {
                 value: 0,
                 message: "Salary cannot be negative",
@@ -731,6 +737,10 @@ export default function EmployeeDetailsStep({
 
       <section className="space-y-3">
         <h3 className="text-base font-semibold">Profile photo</h3>
+        <p className="text-xs text-muted-foreground">
+          The account invitation cannot upload a profile photo. The photo can be
+          added after the Employee account is created and active.
+        </p>
         <EmployeeProfilePhotoInput
           name={employeeName}
           photo={profilePhoto}
@@ -759,10 +769,10 @@ export default function EmployeeDetailsStep({
 
         <button
           type="submit"
-          disabled={isSubmitting}
+          disabled={isSubmitting || isCreating}
           className="rounded-md bg-black px-5 py-2 text-sm font-medium text-white hover:bg-gray-800"
         >
-          {isSubmitting ? "Creating..." : "Create Employee"}
+          {isSubmitting || isCreating ? "Sending invitation…" : "Send Employee invitation"}
         </button>
       </div>
     </form>

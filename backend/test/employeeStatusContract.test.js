@@ -10,6 +10,8 @@ import VehicleDailyMileage from "../src/modules/vehicles/vehicleDailyMileage.mod
 import VehicleUsageSession from "../src/modules/vehicles/vehicleUsageSession.model.js";
 import { updateEmployee } from "../src/modules/employees/employee.controller.js";
 import User from "../src/modules/users/user.model.js";
+import PasswordResetAuthorization from "../src/modules/users/passwordResetAuthorization.model.js";
+import AccountSecurityAudit from "../src/modules/users/accountSecurityAudit.model.js";
 import { changeUserStatus } from "../src/modules/users/user.controller.js";
 import { changeUserStatusSchema } from "../src/modules/users/user.validate.js";
 import {
@@ -24,6 +26,12 @@ const adminId = "64b000000000000000000004";
 const supervisorId = "64b000000000000000000005";
 
 const makeQuery = (value) => ({
+  select() {
+    return this;
+  },
+  populate() {
+    return this;
+  },
   session() {
     return this;
   },
@@ -89,6 +97,8 @@ const makeRecords = ({ amcResponsibleEmployeeId = null } = {}) => {
     _id: userId,
     userType: "employee",
     status: "active",
+    authVersion: 0,
+    refreshToken: "stored-refresh-hash",
     toObject() {
       return { _id: this._id, userType: this.userType, status: this.status };
     },
@@ -135,6 +145,8 @@ const withStatusMocks = async (records, callback) => {
     [Employee, "find", () => makeQuery([records.employee])],
     [Employee, "distinct", () => makeQuery([employeeId])],
     [User, "findById", () => makeQuery(records.user)],
+    [PasswordResetAuthorization, "find", () => makeQuery([])],
+    [AccountSecurityAudit, "create", async (entries) => entries],
     [ATM, "find", () => makeQuery([records.atm])],
     [VehicleDailyMileage, "exists", () => makeQuery(false)],
     [VehicleUsageSession, "exists", () => makeQuery(false)],
@@ -398,6 +410,8 @@ test("User status changes do not change Employee work status or reciprocal ATM a
 
     assert.equal(result.status, 200);
     assert.equal(records.user.status, "inactive");
+    assert.equal(records.user.authVersion, 1);
+    assert.equal(records.user.refreshToken, null);
     assert.equal(records.employee.status, "active");
     assert.equal(records.employee.supervisorId, supervisorId);
     assert.deepEqual(records.employee.assignedAtmIds, [atmId]);

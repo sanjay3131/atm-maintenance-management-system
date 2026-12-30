@@ -72,6 +72,11 @@ const userSchema = new mongoose.Schema(
       type: String,
       default: null,
     },
+    authVersion: {
+      type: Number,
+      min: 0,
+      default: 0,
+    },
   },
   {
     timestamps: true,

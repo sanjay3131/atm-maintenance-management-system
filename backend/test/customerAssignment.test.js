@@ -590,16 +590,26 @@ test("customer wizard cleans up its new User when Customer creation fails", asyn
   assert.equal(deletedUserId, "wizard-user-id");
 });
 
-test("employee and supervisor wizard paths do not allocate customer codes", async () => {
+test("legacy Employee wizard is blocked while Supervisor creation remains available", async () => {
   let customerCodeAllocations = 0;
-  const user = {
-    _id: "wizard-user-id",
-    toObject: () => ({ _id: "wizard-user-id", userType: "employee" }),
-  };
+  let createdUserType;
   await withOverrides(
     [
       [User, "findOne", async () => null],
-      [User, "create", async () => user],
+      [
+        User,
+        "create",
+        async (userData) => {
+          createdUserType = userData.userType;
+          return {
+            _id: "wizard-user-id",
+            toObject: () => ({
+              _id: "wizard-user-id",
+              userType: userData.userType,
+            }),
+          };
+        },
+      ],
       [
         CustomerCodeSequence,
         "findOneAndUpdate",
@@ -608,34 +618,31 @@ test("employee and supervisor wizard paths do not allocate customer codes", asyn
           throw new Error("customer code generation must not run");
         },
       ],
-      [
-        Employee,
-        "findOne",
-        () => ({ sort: async () => null }),
-      ],
-      [Employee, "create", async () => ({ _id: "employee-id" })],
     ],
     async () => {
-      await invoke(createUserWizard, {
-        user: { _id: "admin-id" },
-        body: {
-          user: {
-            firstName: "Employee",
-            email: "employee-no-customer-code@example.com",
-            password: "password123",
-            phoneNumber: "1234567892",
+      await assert.rejects(
+        invoke(createUserWizard, {
+          user: { _id: "admin-id" },
+          body: {
+            user: {
+              firstName: "Employee",
+              email: "employee-no-customer-code@example.com",
+              password: "password123",
+              phoneNumber: "1234567892",
+            },
+            role: "employee",
+            employee: {
+              designation: "Technician",
+              department: "Maintenance",
+              employmentType: "full-time",
+              districtIds: [],
+              assignedAtmIds: [],
+              regionIds: [],
+            },
           },
-          role: "employee",
-          employee: {
-            designation: "Technician",
-            department: "Maintenance",
-            employmentType: "full-time",
-            districtIds: [],
-            assignedAtmIds: [],
-            regionIds: [],
-          },
-        },
-      });
+        }),
+        (error) => error.statusCode === 409,
+      );
       await invoke(createUserWizard, {
         user: {
           _id: "admin-id",
@@ -653,6 +660,7 @@ test("employee and supervisor wizard paths do not allocate customer codes", asyn
     },
   );
   assert.equal(customerCodeAllocations, 0);
+  assert.equal(createdUserType, "supervisor");
 });
 
 test("customer-code sequence errors map to 503", () => {

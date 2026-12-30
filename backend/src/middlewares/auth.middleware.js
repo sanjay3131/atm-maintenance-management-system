@@ -25,6 +25,9 @@ const verifyAccessToken = asyncHandler(async (req, res, next) => {
   if (!user) {
     throw new ApiError(401, "Unauthorized user");
   }
+  if ((decodedToken.authVersion ?? 0) !== (user.authVersion ?? 0)) {
+    throw new ApiError(401, "Invalid or expired access token");
+  }
 
   if (user.status === "blocked") {
     throw new ApiError(403, "Your account has been blocked");

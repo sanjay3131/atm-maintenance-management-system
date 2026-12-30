@@ -57,12 +57,16 @@ export const authenticateSocket = async (socket, next) => {
 
     const user = await User.findById(decoded.id).select("-password");
     if (!user) return next(authError("Unauthorized user"));
+    if ((decoded.authVersion ?? 0) !== (user.authVersion ?? 0)) {
+      return next(authError("Invalid or expired access token"));
+    }
     if (user.status === "blocked" || user.status === "inactive") {
       return next(authError("Account is not active"));
     }
 
     socket.data.userId = String(user._id);
     socket.data.userType = user.userType;
+    socket.data.authVersion = user.authVersion ?? 0;
     socket.data.tokenExp = decoded.exp;
     return next();
   } catch {
@@ -70,7 +74,26 @@ export const authenticateSocket = async (socket, next) => {
   }
 };
 
-const handleConnection = (socket) => {
+const revalidateSocketCredentials = async (socket) => {
+  try {
+    const user = await User.findById(socket.data.userId).select("-password");
+    if (!user) {
+      socket.disconnect(true);
+      return;
+    }
+    if (
+      (socket.data.authVersion ?? 0) !== (user.authVersion ?? 0) ||
+      user.status === "blocked" ||
+      user.status === "inactive"
+    ) {
+      socket.disconnect(true);
+    }
+  } catch {
+    socket.disconnect(true);
+  }
+};
+
+const handleConnection = (socket, { authRevalidationMs = 30000 } = {}) => {
   // Room is derived only from the verified database user; clients cannot pick one.
   socket.join(userRoom(socket.data.userId));
   if (["employee", "admin", "superAdmin"].includes(socket.data.userType)) {
@@ -92,12 +115,25 @@ const handleConnection = (socket) => {
     timer.unref?.();
   }
 
+  let credentialTimer = null;
+  if (authRevalidationMs > 0) {
+    credentialTimer = setInterval(
+      () => void revalidateSocketCredentials(socket),
+      authRevalidationMs,
+    );
+    credentialTimer.unref?.();
+  }
+
   socket.on("disconnect", () => {
     if (timer) clearTimeout(timer);
+    if (credentialTimer) clearInterval(credentialTimer);
   });
 };
 
-export const initSocketServer = (httpServer, { allowedOrigins = [] } = {}) => {
+export const initSocketServer = (
+  httpServer,
+  { allowedOrigins = [], authRevalidationMs = 30000 } = {},
+) => {
   if (io) return io;
   if (socketCleanupInProgress) {
     throw new Error("Cannot initialize Socket.IO while cleanup is in progress");
@@ -121,7 +157,9 @@ export const initSocketServer = (httpServer, { allowedOrigins = [] } = {}) => {
   });
 
   io.use(authenticateSocket);
-  io.on("connection", handleConnection);
+  io.on("connection", (socket) =>
+    handleConnection(socket, { authRevalidationMs }),
+  );
   return io;
 };
 
@@ -218,5 +256,11 @@ export const emitToRoles = (roles, event, payload) => {
   let target = io.to(roleRoom(firstRole));
   for (const role of remainingRoles) target = target.to(roleRoom(role));
   target.emit(event, payload);
+  return true;
+};
+
+export const disconnectUserSockets = (userId) => {
+  if (!io || !userId) return false;
+  io.in(userRoom(userId)).disconnectSockets(true);
   return true;
 };

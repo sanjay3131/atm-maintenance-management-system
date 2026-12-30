@@ -3,6 +3,7 @@ export const sanitizeUser = (user) => {
 
   delete safeUser.password;
   delete safeUser.refreshToken;
+  delete safeUser.authVersion;
 
   return safeUser;
 };

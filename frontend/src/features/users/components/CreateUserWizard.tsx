@@ -18,7 +18,7 @@ import {
 } from "../utils/customerWizard";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { uploadEmployeeProfilePhoto } from "@/services/employee.service";
+import { createEmployeeInvitation } from "@/features/users/services/user.service";
 
 import type {
   UserRole,
@@ -74,6 +74,7 @@ export default function CreateUserWizard({
   const createUserMutation = useCreateUserWizard();
   const createCustomerMutation = useCreateCustomerWizard();
   const createSupervisorMutation = useCreateSupervisor();
+  const [supervisorPassword, setSupervisorPassword] = useState("");
   const { data: banks = [], isLoading: isBanksLoading, isError: isBanksError, refetch: refetchBanks } =
     useBanks({ isActive: true });
   const queryClient = useQueryClient();
@@ -112,6 +113,7 @@ export default function CreateUserWizard({
   );
   const [customerEditedFields, setCustomerEditedFields] =
     useState<CustomerEditedFields>({});
+  const [customerPassword, setCustomerPassword] = useState("");
 
   const handleUserDetailsNext = (data: UserDetailsForm) => {
     setUserDetails(data);
@@ -136,31 +138,32 @@ export default function CreateUserWizard({
   const handleEmployeeSubmit = async (data: EmployeeDetailsForm) => {
     setEmployeeDetails(data);
 
-    const { profile, profilePhoto, ...employeeFields } = data;
+    const { profile, profilePhoto: _profilePhoto, ...employeeFields } = data;
     const employee = {
       ...employeeFields,
       ...employeeProfilePayload(profile),
     };
     try {
-      const created = await createUserMutation.mutateAsync({
-        user: userDetails,
+      await createEmployeeInvitation({
         role: "employee",
-        employee,
+        user: {
+          firstName: userDetails.firstName.trim(),
+          lastName: userDetails.lastName?.trim() ?? "",
+          email: userDetails.email.trim().toLowerCase(),
+          phoneNumber: userDetails.phoneNumber.trim(),
+        },
+        employee: employee as Record<string, unknown>,
       });
-      if (profilePhoto) {
-        try {
-          await uploadEmployeeProfilePhoto(created.user._id, profilePhoto);
-        } catch (error) {
-          handleCreateSuccess();
-          toast.error(
-            `Employee created, but the profile photo could not be uploaded: ${
-              error instanceof Error ? error.message : "Please try again."
-            }`,
-          );
-          return;
-        }
-      }
-      handleCreateSuccess();
+      queryClient.invalidateQueries({ queryKey: ["admin-management", "invitations"] });
+      queryClient.invalidateQueries({ queryKey: ["employees"] });
+      toast.success(
+        "Employee invitation sent. The recipient must verify their email and create their own password.",
+      );
+      setStep(1);
+      setUserDetails(initialUserDetails);
+      setRole("");
+      setEmployeeDetails(initialEmployeeDetails);
+      onClose?.();
     } catch (error) {
       handleCreateError(
         error instanceof Error ? error : new Error("Failed to create user"),
@@ -182,7 +185,7 @@ export default function CreateUserWizard({
     } else {
       createUserMutation.mutate(
         {
-          user: userDetails,
+          user: { ...userDetails, password: customerPassword },
           role: "customer",
           customer: data,
         },
@@ -249,6 +252,7 @@ export default function CreateUserWizard({
         <UserDetailsStep
           defaultValues={userDetails}
           onNext={handleUserDetailsNext}
+          hidePassword={!customerOnly && !fixedRole}
           {...(customerOnly
             ? {
                 customerBank: {
@@ -303,6 +307,12 @@ export default function CreateUserWizard({
           isBanksLoading={isBanksLoading}
           isBanksError={isBanksError}
           onRetryBanks={() => void refetchBanks()}
+          {...(!customerOnly
+            ? {
+                password: customerPassword,
+                onPasswordChange: setCustomerPassword,
+              }
+            : {})}
           isCreating={
             customerOnly
               ? createCustomerMutation.isPending
@@ -322,6 +332,19 @@ export default function CreateUserWizard({
             <p className="mt-1 text-sm text-gray-500">
               No additional supervisor details are required.
             </p>
+            <label className="mt-4 block text-sm font-medium">
+              Password
+              <input
+                type="password"
+                value={supervisorPassword}
+                onChange={(event) => setSupervisorPassword(event.target.value)}
+                required
+                minLength={8}
+                autoComplete="new-password"
+                className="mt-1 h-10 w-full rounded-md border px-3"
+                placeholder="At least 8 characters"
+              />
+            </label>
           </div>
 
           <div className="flex justify-between">
@@ -337,14 +360,17 @@ export default function CreateUserWizard({
               type="button"
               onClick={() => {
                 if (fixedRole === "supervisor") {
-                  createSupervisorMutation.mutate(userDetails, {
+                  createSupervisorMutation.mutate(
+                    { ...userDetails, password: supervisorPassword },
+                    {
                     onSuccess: handleCreateSuccess,
                     onError: handleCreateError,
-                  });
+                    },
+                  );
                 } else {
                   createUserMutation.mutate(
                     {
-                      user: userDetails,
+                      user: { ...userDetails, password: supervisorPassword },
                       role: "supervisor",
                     },
                     {
@@ -356,7 +382,8 @@ export default function CreateUserWizard({
               }}
               disabled={
                 createSupervisorMutation.isPending ||
-                createUserMutation.isPending
+                createUserMutation.isPending ||
+                supervisorPassword.length < 8
               }
               className="rounded-md bg-black px-5 py-2 text-sm font-medium text-white hover:bg-gray-800"
             >

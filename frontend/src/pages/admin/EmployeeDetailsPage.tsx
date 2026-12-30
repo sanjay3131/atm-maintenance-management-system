@@ -26,6 +26,8 @@ import EmployeePerformance from "@/features/dashboard/components/EmployeePerform
 import EmployeeAttendanceCalendar from "@/features/attendance/components/EmployeeAttendanceCalendar";
 import { useJobs } from "@/features/jobs/hooks/useJobs";
 import { getATMDisplayId } from "@/features/atms/atmDisplay.utils";
+import { useAuth } from "@/features/auth/auth-context";
+import PasswordResetAuthorizationPanel from "@/features/admin-management/components/PasswordResetAuthorizationPanel";
 
 const JOBS_PAGE_LIMIT = 10;
 
@@ -167,6 +169,7 @@ function DetailsSkeleton() {
 
 export default function EmployeeDetailsPage() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const { employeeId = "" } = useParams<{ employeeId: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const [isEditOpen, setIsEditOpen] = useState(
@@ -403,15 +406,10 @@ export default function EmployeeDetailsPage() {
           </CardHeader>
           <CardContent>
             <dl>
-              <DetailRow label="Employee document ID" value={employee._id} />
               <DetailRow label="Employee code" value={employee.employeeCode} />
               <DetailRow
                 label="Linked User name"
                 value={linkedUserName || "—"}
-              />
-              <DetailRow
-                label="Linked User ID"
-                value={employee.userId?._id ?? "—"}
               />
               <DetailRow
                 label="User email"
@@ -645,6 +643,34 @@ export default function EmployeeDetailsPage() {
           </CardContent>
         </Card>
       </div>
+
+      {user?.userType === "superAdmin" &&
+        (employee.userId?._id ? (
+          <PasswordResetAuthorizationPanel
+            account={{
+              _id: employee.userId._id,
+              status:
+                employee.userId.status ??
+                (employee.status === "active" ? "active" : "inactive"),
+              name: [employee.userId.firstName, employee.userId.lastName]
+                .filter(Boolean)
+                .join(" "),
+              targetRole: "employee",
+              employeeCode: employee.employeeCode,
+            }}
+          />
+        ) : (
+          <Card className="shadow-none">
+            <CardHeader>
+              <CardTitle className="text-base">Account security</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <p className="text-sm text-muted-foreground">
+                Password reset authorization is unavailable because this Employee has no linked User account.
+              </p>
+            </CardContent>
+          </Card>
+        ))}
 
       <EmployeePerformance employee={employee} />
 

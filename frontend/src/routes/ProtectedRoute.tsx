@@ -1,15 +1,16 @@
 import { Navigate, Outlet } from "react-router-dom";
 import { useAuth } from "@/features/auth/auth-context";
+import AppLoadingScreen from "@/components/feedback/AppLoadingScreen";
 
 interface ProtectedRouteProps {
   allowedRoles?: string[];
 }
 
 export default function ProtectedRoute({ allowedRoles }: ProtectedRouteProps) {
-  const { user, isLoading } = useAuth();
+  const { user, isLoading, hasCompletedInitialAuthentication } = useAuth();
 
-  if (isLoading) {
-    return <div>Loading...</div>;
+  if (isLoading && !hasCompletedInitialAuthentication) {
+    return <AppLoadingScreen />;
   }
 
   if (!user) {

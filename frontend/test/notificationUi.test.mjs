@@ -10,6 +10,10 @@ import {
   shouldCloseNotificationPanel,
   toggleNotificationPanel,
 } from "../src/features/notifications/notification-ui.utils.ts";
+import {
+  formatPasswordResetNotificationMessage,
+  getPasswordResetNotificationDetails,
+} from "../src/features/notifications/password-reset-notification.utils.ts";
 
 test("unread count display hides zero at the UI boundary and caps large values", () => {
   assert.equal(formatUnreadCount(0), "0");
@@ -45,6 +49,57 @@ test("vehicle service notification links use safe IDs and role-specific destinat
   );
   assert.equal(
     getVehicleServiceNotificationHref({ type: "system", data: { vehicleId: "64b000000000000000000101" } }, "admin"),
+    null,
+  );
+});
+
+test("password reset notifications validate role, IDs, and the role-specific in-app route", () => {
+  const notification = {
+    type: "password_reset_request",
+    message: "Asha Kumar has requested a password reset. Account role: Employee. Status: pending approval. Employee code: EMP-17.",
+    data: {
+      requestId: "64b000000000000000000101",
+      targetUserId: "64b000000000000000000102",
+      targetRole: "employee",
+      employeeId: "64b000000000000000000103",
+      employeeCode: "EMP-17",
+      requestedAt: "2026-10-27T12:00:00.000Z",
+      route: "/admin/employees/64b000000000000000000103",
+    },
+  };
+  const details = getPasswordResetNotificationDetails(
+    notification,
+    "superAdmin",
+  );
+  assert.equal(details.href, "/admin/employees/64b000000000000000000103");
+  assert.equal(details.accountName, "Asha Kumar");
+  assert.equal(details.employeeCode, "EMP-17");
+  assert.match(
+    formatPasswordResetNotificationMessage(details, "ta"),
+    /கணக்கு வகை: பணியாளர்/,
+  );
+  assert.equal(
+    getPasswordResetNotificationDetails(notification, "admin").href,
+    null,
+  );
+  assert.equal(
+    getPasswordResetNotificationDetails(
+      {
+        ...notification,
+        data: { ...notification.data, route: "https://evil.example/" },
+      },
+      "superAdmin",
+    ),
+    null,
+  );
+  assert.equal(
+    getPasswordResetNotificationDetails(
+      {
+        ...notification,
+        data: { ...notification.data, targetRole: "superAdmin" },
+      },
+      "superAdmin",
+    ),
     null,
   );
 });

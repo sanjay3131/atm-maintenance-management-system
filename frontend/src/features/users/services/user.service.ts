@@ -16,6 +16,37 @@ export interface CreateUserWizardResponse {
   role: "employee" | "supervisor" | "customer";
 }
 
+export interface EmployeeInvitationPayload {
+  role: "employee";
+  user: {
+    firstName: string;
+    lastName: string;
+    email: string;
+    phoneNumber: string;
+  };
+  employee: Record<string, unknown>;
+}
+
+export interface EmployeeInvitationResponse {
+  id: string;
+  email: string;
+  role: "employee";
+  status: string;
+  createdAt: string;
+  expiresAt: string;
+  updatedAt: string;
+}
+
+export const createEmployeeInvitation = async (
+  payload: EmployeeInvitationPayload,
+): Promise<EmployeeInvitationResponse> => {
+  const response = await api.post<{ data: { invitation: EmployeeInvitationResponse } }>(
+    "/users/invitations",
+    payload,
+  );
+  return response.data.data.invitation;
+};
+
 export interface SupervisorOption {
   _id: string;
   firstName: string;

@@ -81,6 +81,31 @@
   }
 }
 
+.forgot-password-otp-slot {
+  background-color: #ffffff !important;
+  border-color: #93c5fd !important;
+  color: #111827 !important;
+  -webkit-text-fill-color: #111827 !important;
+  caret-color: #2563eb !important;
+  font-size: 20px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.forgot-password-otp-slot:focus-visible {
+  border-color: #2563eb !important;
+  box-shadow: 0 0 0 3px rgb(37 99 235 / 35%) !important;
+  outline: 2px solid transparent;
+}
+
+.forgot-password-otp-slot:-webkit-autofill,
+.forgot-password-otp-slot:autofill {
+  -webkit-box-shadow: 0 0 0 1000px #ffffff inset !important;
+  box-shadow: 0 0 0 1000px #ffffff inset !important;
+  -webkit-text-fill-color: #111827 !important;
+  caret-color: #2563eb !important;
+}
+
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {

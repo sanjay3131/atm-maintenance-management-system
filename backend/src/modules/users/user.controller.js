@@ -23,6 +23,37 @@ import { throwEmployeeUserIdConflict } from "../employees/employeeUserIdIndex.js
 import { escapeRegex } from "../../utils/geographicQuery.js";
 import VehicleDailyMileage from "../vehicles/vehicleDailyMileage.model.js";
 import VehicleUsageSession from "../vehicles/vehicleUsageSession.model.js";
+import { invalidatePasswordResetAuthorizationsForUser } from "./passwordReset.service.js";
+import { disconnectUserSockets } from "../../realtime/socket.js";
+
+const PRIVILEGED_USER_TYPES = new Set(["admin", "superAdmin"]);
+const RESET_ELIGIBLE_USER_TYPES = new Set(["admin", "employee"]);
+const userManagementDenied = () =>
+  new ApiError(403, "You do not have permission to access this resource");
+
+const assertAdminCanManageTarget = (actor, target) => {
+  if (
+    actor?.userType === "admin" &&
+    PRIVILEGED_USER_TYPES.has(target?.userType)
+  ) {
+    throw userManagementDenied();
+  }
+};
+
+const assertRoleAssignmentAllowed = ({ actor, targetId, target, role }) => {
+  if (!["admin", "superAdmin"].includes(actor?.userType)) {
+    throw userManagementDenied();
+  }
+  if (String(actor._id) === String(targetId) || role === "superAdmin") {
+    throw userManagementDenied();
+  }
+  if (
+    actor.userType === "admin" &&
+    (role === "admin" || PRIVILEGED_USER_TYPES.has(target?.userType))
+  ) {
+    throw userManagementDenied();
+  }
+};
 
 export const getAllUsers = asyncHandler(async (req, res) => {
   const isAdmin =
@@ -306,21 +337,55 @@ export const updateUserById = asyncHandler(async (req, res) => {
       );
   }
   const { firstName, lastName, email, phoneNumber } = req.body;
+  const fields = { firstName };
+  if (lastName) fields.lastName = lastName;
+  if (email) fields.email = email;
+  if (phoneNumber) fields.phoneNumber = phoneNumber;
 
-  const user = await User.findById(id);
+  const filter = { _id: id };
+  if (req.user.userType === "admin") {
+    filter.userType = { $nin: [...PRIVILEGED_USER_TYPES] };
+  }
 
+  const update = async (session) => {
+    let currentQuery = User.findOne(filter);
+    if (session) currentQuery = currentQuery.session(session);
+    const current = await currentQuery;
+    if (!current) return null;
+    const options = { new: true, runValidators: true };
+    if (session) options.session = session;
+    const user = await User.findOneAndUpdate(filter, { $set: fields }, options);
+    if (
+      user &&
+      email &&
+      email.toLowerCase().trim() !== current.email &&
+      RESET_ELIGIBLE_USER_TYPES.has(current.userType)
+    ) {
+      await invalidatePasswordResetAuthorizationsForUser({
+        targetUserId: user._id,
+        actorId: req.user._id,
+        reason: "email-changed",
+        session,
+      });
+    }
+    return user;
+  };
+  const user = email
+    ? await withAMCResponsibilityTransaction(update)
+    : await User.findOneAndUpdate(
+        filter,
+        { $set: fields },
+        { new: true, runValidators: true },
+      );
+
+  if (!user && (await User.exists({ _id: id }))) {
+    throw userManagementDenied();
+  }
   if (!user) {
     return res
       .status(404)
       .json(new ApiResponse(404, "User not found", "User not found"));
   }
-
-  user.firstName = firstName || user.firstName;
-  user.lastName = lastName || user.lastName;
-  user.email = email || user.email;
-  user.phoneNumber = phoneNumber || user.phoneNumber;
-
-  await user.save();
 
   return res
     .status(200)
@@ -338,19 +403,13 @@ export const assignRoleToUser = asyncHandler(async (req, res) => {
   const { id } = req.params;
   const { role } = req.body;
 
-  const isAdmin =
-    req.user.userType === "admin" || req.user.userType === "superAdmin";
-
-  if (!isAdmin) {
-    return res
-      .status(403)
-      .json(
-        new ApiResponse(
-          403,
-          "You do not have permission to access this resource",
-        ),
-      );
+  if (["admin", "employee", "superAdmin"].includes(role)) {
+    throw new ApiError(
+      403,
+      "Admin and Employee accounts must use the verified invitation workflow",
+    );
   }
+  assertRoleAssignmentAllowed({ actor: req.user, targetId: id, role });
 
   let user = await User.findById(id);
 
@@ -360,22 +419,63 @@ export const assignRoleToUser = asyncHandler(async (req, res) => {
       .json(new ApiResponse(404, "User not found", "User not found"));
   }
 
+  assertRoleAssignmentAllowed({
+    actor: req.user,
+    targetId: id,
+    target: user,
+    role,
+  });
+
   if (role && role !== "employee") {
     user = await withAMCResponsibilityTransaction(async (session) => {
       const currentUser = await User.findById(id).session(session);
       if (!currentUser) return null;
+      assertRoleAssignmentAllowed({
+        actor: req.user,
+        targetId: id,
+        target: currentUser,
+        role,
+      });
       await guardUserEligibilityChange({
         userId: currentUser._id,
         session,
         updatedBy: req.user._id,
       });
+      if (
+        currentUser.userType !== role &&
+        RESET_ELIGIBLE_USER_TYPES.has(currentUser.userType)
+      ) {
+        await invalidatePasswordResetAuthorizationsForUser({
+          targetUserId: currentUser._id,
+          actorId: req.user._id,
+          reason: "role-changed",
+          session,
+        });
+      }
       currentUser.userType = role;
       await currentUser.save({ session });
       return currentUser;
     });
   } else {
-    user.userType = role || user.userType;
-    await user.save();
+    const updatedUser = await User.findOneAndUpdate(
+      { _id: id, userType: user.userType },
+      { $set: { userType: role || user.userType } },
+      { new: true, runValidators: true },
+    );
+    if (!updatedUser) {
+      throw new ApiError(409, "User role changed. Please refresh and try again.");
+    }
+    if (
+      user.userType !== role &&
+      RESET_ELIGIBLE_USER_TYPES.has(user.userType)
+    ) {
+      await invalidatePasswordResetAuthorizationsForUser({
+        targetUserId: updatedUser._id,
+        actorId: req.user._id,
+        reason: "role-changed",
+      });
+    }
+    user = updatedUser;
   }
 
   if (!user) {
@@ -423,10 +523,13 @@ export const changeUserStatus = asyncHandler(async (req, res) => {
       .json(new ApiResponse(404, "User not found", "User not found"));
   }
 
+  assertAdminCanManageTarget(req.user, user);
+
   if (status && status !== "active") {
     user = await withAMCResponsibilityTransaction(async (session) => {
       const currentUser = await User.findById(id).session(session);
       if (!currentUser) return null;
+      assertAdminCanManageTarget(req.user, currentUser);
       const employeeIds = await Employee.distinct("_id", {
         userId: currentUser._id,
       }).session(session);
@@ -451,10 +554,30 @@ export const changeUserStatus = asyncHandler(async (req, res) => {
         session,
         updatedBy: req.user._id,
       });
+      if (
+        currentUser.status !== status &&
+        RESET_ELIGIBLE_USER_TYPES.has(currentUser.userType)
+      ) {
+        await invalidatePasswordResetAuthorizationsForUser({
+          targetUserId: currentUser._id,
+          actorId: req.user._id,
+          reason: "status-changed",
+          session,
+        });
+      }
       currentUser.status = status;
+      currentUser.refreshToken = null;
+      currentUser.authVersion = (currentUser.authVersion ?? 0) + 1;
       await currentUser.save({ session });
       return currentUser;
     });
+  } else if (status === "active" && req.user.userType === "admin") {
+    user = await User.findOneAndUpdate(
+      { _id: id, userType: { $nin: [...PRIVILEGED_USER_TYPES] } },
+      { $set: { status } },
+      { new: true, runValidators: true },
+    );
+    if (!user) throw userManagementDenied();
   } else {
     user.status = status || user.status;
     await user.save();
@@ -464,6 +587,10 @@ export const changeUserStatus = asyncHandler(async (req, res) => {
     return res
       .status(404)
       .json(new ApiResponse(404, "User not found", "User not found"));
+  }
+
+  if (status && status !== "active") {
+    disconnectUserSockets(user._id);
   }
 
   return res
@@ -477,51 +604,11 @@ export const changeUserStatus = asyncHandler(async (req, res) => {
     );
 });
 
-export const createEmployeeUser = asyncHandler(async (req, res) => {
-  const { firstName, lastName, email, password, phoneNumber } = req.body;
-
-  const normalizedEmail = email.toLowerCase().trim();
-
-  // Check duplicate email
-  const existingEmail = await User.findOne({
-    email: normalizedEmail,
-  });
-
-  if (existingEmail) {
-    throw new ApiError(409, "Email already exists");
-  }
-
-  // Check duplicate phone
-  const existingPhone = await User.findOne({
-    phoneNumber,
-  });
-
-  if (existingPhone) {
-    throw new ApiError(409, "Phone number already exists");
-  }
-
-  const hashedPassword = await hashPassword(password);
-
-  const user = await User.create({
-    firstName: firstName.trim(),
-    lastName: lastName?.trim() || "",
-    email: normalizedEmail,
-    password: hashedPassword,
-    phoneNumber: phoneNumber.trim(),
-    userType: "employee",
-  });
-
-  const sanitizedUser = sanitizeUser(user);
-
-  return res
-    .status(201)
-    .json(
-      new ApiResponse(
-        201,
-        { user: sanitizedUser },
-        "Employee user created successfully",
-      ),
-    );
+export const createEmployeeUser = asyncHandler(async () => {
+  throw new ApiError(
+    409,
+    "Employee accounts must use the verified invitation workflow",
+  );
 });
 
 const createUserForRole = async (
@@ -530,6 +617,12 @@ const createUserForRole = async (
   role,
   requireActiveCustomerBank = false,
 ) => {
+  if (role === "employee") {
+    throw new ApiError(
+      409,
+      "Employee accounts must use the verified invitation workflow",
+    );
+  }
   const { user: userData, employee, customer } = req.body;
   let supervisorId = null;
 

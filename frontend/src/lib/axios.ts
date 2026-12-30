@@ -1,12 +1,21 @@
 import axios, { type AxiosError, type InternalAxiosRequestConfig } from "axios";
+import {
+  clearAccessToken,
+  getAccessToken,
+  storeAccessToken,
+} from "./access-token";
 
-const api = axios.create({
+const apiConfig = {
   baseURL: import.meta.env.API_URL,
   withCredentials: true,
   headers: {
     "Content-Type": "application/json",
   },
-});
+};
+
+const api = axios.create(apiConfig);
+
+export const loginApi = axios.create(apiConfig);
 
 let isRefreshing = false;
 
@@ -29,7 +38,7 @@ const notifyRefreshSubscribers = (token: string) => {
 
 const clearAuthAndRedirect = (error: AxiosError) => {
   authCleanupHandledErrors.add(error);
-  localStorage.removeItem("accessToken");
+  clearAccessToken();
 
   if (window.location.pathname !== "/login") {
     window.location.href = "/login";
@@ -38,7 +47,7 @@ const clearAuthAndRedirect = (error: AxiosError) => {
 
 api.interceptors.request.use(
   (config) => {
-    const token = localStorage.getItem("accessToken");
+    const token = getAccessToken();
 
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
@@ -85,7 +94,7 @@ api.interceptors.response.use(
 
       const newToken = response.data.data.accessToken;
 
-      localStorage.setItem("accessToken", newToken);
+      storeAccessToken(newToken);
 
       notifyRefreshSubscribers(newToken);
 

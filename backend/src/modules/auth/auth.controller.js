@@ -93,10 +93,23 @@ const loginUser = asyncHandler(async (req, res) => {
 
   const refreshToken = generateRefreshToken(user);
 
-  user.refreshToken = await hashRefreshToken(refreshToken);
-  user.lastLogin = new Date();
-
-  await user.save();
+  const refreshTokenHash = await hashRefreshToken(refreshToken);
+  const authVersion = user.authVersion ?? 0;
+  const savedUser = await User.findOneAndUpdate(
+    {
+      _id: user._id,
+      email: user.email,
+      password: user.password,
+      status: user.status,
+      $or: [
+        { authVersion },
+        { authVersion: { $exists: false } },
+      ],
+    },
+    { $set: { refreshToken: refreshTokenHash, lastLogin: new Date() } },
+    { new: true, runValidators: true },
+  );
+  if (!savedUser) throw new ApiError(401, "Invalid email or password");
 
   res.cookie("refreshToken", refreshToken, cookieOptions);
 
@@ -104,7 +117,7 @@ const loginUser = asyncHandler(async (req, res) => {
     new ApiResponse(
       200,
       {
-        user: sanitizeUser(user),
+        user: sanitizeUser(savedUser),
         accessToken,
       },
       "Login successful",
@@ -143,6 +156,9 @@ const refreshAccessToken = asyncHandler(async (req, res) => {
   if (user.status === "inactive") {
     throw new ApiError(403, "Your account has been deactivated");
   }
+  if ((decoded.authVersion ?? 0) !== (user.authVersion ?? 0)) {
+    throw new ApiError(401, "Invalid refresh token");
+  }
 
   if (!user.refreshToken) {
     throw new ApiError(401, "Invalid refresh token");
@@ -157,14 +173,23 @@ const refreshAccessToken = asyncHandler(async (req, res) => {
     throw new ApiError(401, "Invalid refresh token");
   }
 
-  // Rotate refresh token
+  const authVersion = user.authVersion ?? 0;
   const newAccessToken = generateAccessToken(user);
-
   const newRefreshToken = generateRefreshToken(user);
-
-  user.refreshToken = await hashRefreshToken(newRefreshToken);
-
-  await user.save();
+  const rotated = await User.findOneAndUpdate(
+    {
+      _id: user._id,
+      status: user.status,
+      refreshToken: user.refreshToken,
+      $or: [
+        { authVersion },
+        { authVersion: { $exists: false } },
+      ],
+    },
+    { $set: { refreshToken: await hashRefreshToken(newRefreshToken) } },
+    { new: true },
+  );
+  if (!rotated) throw new ApiError(401, "Invalid refresh token");
 
   res.cookie("refreshToken", newRefreshToken, cookieOptions);
 
@@ -195,18 +220,25 @@ const logoutUser = asyncHandler(async (req, res) => {
 
   try {
     const decodedToken = verifyRefreshToken(refreshToken);
-
-    await User.findByIdAndUpdate(
-      decodedToken.id,
-      {
-        $set: {
-          refreshToken: null,
+    const user = await User.findById(decodedToken.id);
+    if (
+      user &&
+      (decodedToken.authVersion ?? 0) === (user.authVersion ?? 0) &&
+      user.refreshToken &&
+      (await compareRefreshToken(refreshToken, user.refreshToken))
+    ) {
+      await User.findOneAndUpdate(
+        {
+          _id: user._id,
+          refreshToken: user.refreshToken,
+          $or: [
+            { authVersion: user.authVersion ?? 0 },
+            { authVersion: { $exists: false } },
+          ],
         },
-      },
-      {
-        new: true,
-      },
-    );
+        { $set: { refreshToken: null } },
+      );
+    }
   } catch (error) {
     // Invalid/expired refresh token.
     // Still clear the client's cookies.

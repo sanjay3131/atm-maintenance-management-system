@@ -1,7 +1,9 @@
 import Employee from "./employee.model.js";
 
-const generateEmployeeCode = async () => {
-  const lastEmployee = await Employee.findOne().sort({ createdAt: -1 });
+const generateEmployeeCode = async ({ session } = {}) => {
+  let query = Employee.findOne().sort({ createdAt: -1 });
+  if (session) query = query.session(session);
+  const lastEmployee = await query;
 
   let newEmployeeCode = "EMP001";
 
