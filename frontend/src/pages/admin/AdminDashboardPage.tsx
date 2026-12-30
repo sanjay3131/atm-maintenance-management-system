@@ -107,7 +107,7 @@ function DashboardMetric({
       variants={metricVariants}
       className="min-w-0 rounded-xl border bg-card p-4 shadow-sm sm:p-5"
     >
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm font-medium text-muted-foreground">{title}</p>
         <span className={`shrink-0 rounded-lg p-2 ${styles.icon}`}>
           <Icon aria-hidden="true" className="size-5" />
@@ -370,7 +370,7 @@ export default function AdminDashboardPage() {
           Dashboard
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Overview of your ATM maintenance operations.
+          {new Intl.DateTimeFormat("en-IN", {dateStyle:"full", timeZone:"Asia/Kolkata"}).format(new Date())} · India time
         </p>
       </header>
 
@@ -381,15 +381,16 @@ export default function AdminDashboardPage() {
         animate="visible"
         className="grid min-w-0 grid-cols-2 gap-3 lg:grid-cols-4"
       >
-        {cards.map((card) => (
+        {cards.map((card, index) => (
+          <Link key={card.title} className="min-w-0 rounded-xl transition-shadow hover:shadow-md [&>div]:h-full" to={["/admin/jobs","/admin/atms","/admin/employees","/admin/complaints?status=OPEN"][index]}>
           <DashboardMetric
-            key={card.title}
             title={card.title}
             value={card.value}
             description={card.description}
             icon={card.icon}
             color={card.color}
           />
+          </Link>
         ))}
       </motion.section>
 
@@ -407,6 +408,11 @@ export default function AdminDashboardPage() {
         ))}
       </section>
       <AttentionRequired reducedMotion={reducedMotion} />
+      <nav aria-label="Field operations" className="grid gap-3 sm:grid-cols-3">
+        {([["GPS requests","location-requests"],["Recurring maintenance","recurring-maintenance"],["Audit records","amc"]] as const).map(([label,path]) => (
+          <Link key={path} className="flex justify-between rounded-lg border bg-card p-4 text-sm font-medium hover:bg-muted" to={`/admin/${path}`}>{label}<span aria-hidden="true">→</span></Link>
+        ))}
+      </nav>
 
       <section
         aria-label="Operational details"
@@ -508,6 +514,9 @@ export default function AdminDashboardPage() {
           animate="visible"
           className="min-w-0 md:col-span-2 lg:col-span-4"
         >
+          <div className="mb-3 flex justify-end">
+            <Link to="/admin/employees" className="text-sm font-medium text-primary hover:underline">View all employees →</Link>
+          </div>
           <EmployeePerformance />
         </motion.div>
 

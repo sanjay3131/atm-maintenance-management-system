@@ -91,7 +91,7 @@ export default function OperationsSummary() {
         <CardHeader className="p-4 sm:p-5">
           <CardTitle className="text-base">Bank Summary</CardTitle>
           <p className="text-sm text-muted-foreground">
-            ATM distribution by bank.
+            Active ATMs as a percentage of each bank’s total.
           </p>
         </CardHeader>
         <CardContent className="p-4 pt-0 sm:p-5 sm:pt-0">
@@ -127,7 +127,13 @@ export default function OperationsSummary() {
                 <tbody className="divide-y">
                   {bankQuery.data.summary.map((bank) => (
                     <tr key={bank.bankName}>
-                      <td className="p-3 font-medium">{bank.bankName}</td>
+                      <td className="min-w-40 p-3 font-medium">
+                        {bank.bankName}
+                        <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
+                          <progress className="h-2 w-20 accent-emerald-600" aria-label={bank.bankName} value={bank.activeATMs} max={bank.totalATMs || 1} />
+                          {bank.totalATMs ? Math.round(100 * bank.activeATMs / bank.totalATMs) + "%" : "—"}
+                        </div>
+                      </td>
                       <td className="p-3 text-center">{bank.totalATMs}</td>
                       <td className="p-3 text-center">{bank.activeATMs}</td>
                       <td className="p-3 text-center">
@@ -150,3 +156,4 @@ export default function OperationsSummary() {
     </div>
   );
 }
+

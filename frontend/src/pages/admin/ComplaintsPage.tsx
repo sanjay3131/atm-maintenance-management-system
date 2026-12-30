@@ -172,7 +172,7 @@ export default function ComplaintsPage() {
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(searchParams.get("create") === "1");
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [status, setStatus] = useState<ComplaintStatus | typeof ALL>(ALL);
+  const [status, setStatus] = useState<ComplaintStatus | typeof ALL>(searchParams.get("status") === "OPEN" ? "OPEN" : ALL);
   const [priority, setPriority] = useState<ComplaintPriority | typeof ALL>(
     initialPriority ?? ALL,
   );
