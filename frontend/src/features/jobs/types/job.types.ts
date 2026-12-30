@@ -383,6 +383,11 @@ export interface ApproveJobData {
 }
 
 export interface JobsQueryParams {
+  atmId?: string;
+  branchId?: string;
+  fromDate?: string;
+  toDate?: string;
+  historyKind?: "regular" | "recurring";
   targetType?: "ATM" | "BRANCH";
   page: number;
   limit: number;

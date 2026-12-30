@@ -1444,6 +1444,7 @@ export const getAllJobs = asyncHandler(async (req, res) => {
     workType,
     employeeId,
     atmId,
+    historyKind,
     targetType,
     branchId,
     customerId,
@@ -1501,6 +1502,9 @@ export const getAllJobs = asyncHandler(async (req, res) => {
   if (priority) query.priority = priority;
   if (workType) query.workType = workType;
   if (employeeId && isAdmin) query.assignedEmployeeId = employeeId;
+  if (isAdmin && atmId && historyKind) {
+    query["recurringMaintenance.source"] = historyKind === "recurring" ? "RECURRING" : { $ne: "RECURRING" };
+  }
   if (atmId) query.atmId = atmId;
   if (branchId) query.branchId = branchId;
   if (customerId && isAdmin) query.customerId = customerId;
@@ -1585,8 +1589,8 @@ export const getAllJobs = asyncHandler(async (req, res) => {
       ],
     });
     query.$or = [
-      { jobId: { $regex: search, $options: "i" } },
-      { title: { $regex: search, $options: "i" } },
+      { jobId: { $regex: escapeRegex(search), $options: "i" } },
+      { title: { $regex: escapeRegex(search), $options: "i" } },
       { atmId: { $in: matchingATMIds } },
     ];
   }
@@ -1610,7 +1614,7 @@ export const getAllJobs = asyncHandler(async (req, res) => {
     .populate("assignedEmployeeId", isAdmin ? "firstName lastName employeeCode avatar.url" : "firstName lastName employeeCode")
     // .populate("complaintId", "complaintNumber title")
     .populate("createdBy", "firstName lastName")
-    .sort({ createdAt: -1 })
+    .sort({ createdAt: -1, _id: -1 })
     .skip(skip)
     .limit(parseInt(limit));
 

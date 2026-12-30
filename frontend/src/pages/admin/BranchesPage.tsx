@@ -1,9 +1,11 @@
+import { Link, useNavigate, useParams } from "react-router-dom";
+import TargetHistory from "./TargetHistory";
+import { useBranch } from "@/features/branches/hooks/useBranches";
 import { useEffect, useState, type ReactNode } from "react";
 import { isAxiosError } from "axios";
 import {
   ChevronLeft,
   ChevronRight,
-  Eye,
   Pencil,
   Search,
   Trash2,
@@ -76,7 +78,9 @@ export default function BranchesPage() {
   const [page, setPage] = useState(1);
   const [showCreate, setShowCreate] = useState(false);
   const [branchToEdit, setBranchToEdit] = useState<Branch | null>(null);
-  const [branchToView, setBranchToView] = useState<Branch | null>(null);
+  const { branchId } = useParams();
+  const navigate = useNavigate();
+  const detail = useBranch(branchId ?? "");
   const [branchToDelete, setBranchToDelete] = useState<Branch | null>(null);
   const [branchToChangeStatus, setBranchToChangeStatus] =
     useState<Branch | null>(null);
@@ -161,6 +165,7 @@ export default function BranchesPage() {
       await deleteMutation.mutateAsync(branchToDelete._id);
       toast.success("Branch deleted successfully.");
       setBranchToDelete(null);
+      if (branchId) { navigate("/admin/branches", {replace:true}); return; }
       if (page > 1 && branches.length === 1) {
         setPage((current) => Math.max(current - 1, 1));
       }
@@ -171,6 +176,70 @@ export default function BranchesPage() {
 
   return (
     <div className="space-y-6 p-4 sm:p-6">
+      {branchId ? <>
+        <Link to="/admin/branches" className="text-sm text-primary hover:underline">← Branches</Link>
+        {detail.isLoading ? <p>Loading branch…</p> : !detail.data ? <p role="alert">Could not load branch.</p> : <>
+          <Card className="p-5">
+            <div className="flex flex-wrap items-center gap-3">
+              <h1 className="mr-auto text-xl font-semibold">{detail.data.branchName} · {detail.data.branchCode}</h1>
+                        <Button
+                          type="button"
+                          size="icon"
+                          variant="ghost"
+                          aria-label={`Edit ${detail.data.branchCode}`}
+                          onClick={() => setBranchToEdit(detail.data ?? null)}
+                        >
+                          <Pencil />
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          aria-label={`${detail.data.isActive ? "Deactivate" : "Activate"} ${detail.data.branchCode}`}
+                          disabled={statusMutation.isPending}
+                          onClick={() => setBranchToChangeStatus(detail.data ?? null)}
+                        >
+                          {detail.data.isActive ? "Deactivate" : "Activate"}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="icon"
+                          variant="ghost"
+                          aria-label={`Delete ${detail.data.branchCode}`}
+                          onClick={() => setBranchToDelete(detail.data ?? null)}
+                        >
+                          <Trash2 />
+                        </Button>
+            </div>
+            <dl className="mt-4 grid gap-4 sm:grid-cols-2">
+              <Detail label="Bank">
+                {typeof detail.data.bankId === "string"
+                  ? "Unknown bank"
+                  : `${detail.data.bankId.bankName} (${detail.data.bankId.bankCode})`}
+              </Detail>
+              <Detail label="Status">
+                {detail.data.isActive ? "Active" : "Inactive"}
+              </Detail>
+              <Detail label="Region">
+                {typeof detail.data.regionId === "string" || !detail.data.regionId
+                  ? "Not mapped"
+                  : detail.data.regionId.name}
+              </Detail>
+              <Detail label="District">
+                {typeof detail.data.districtId === "string" || !detail.data.districtId
+                  ? "Not mapped"
+                  : `${detail.data.districtId.districtName} · ${detail.data.districtId.pinCode}`}
+              </Detail>
+              <Detail label="City">{detail.data.city}</Detail>
+              <Detail label="Address">{detail.data.address}</Detail>
+              <Detail label="Map coordinates">
+                {detail.data.location?.coordinates.join(", ") ?? "Not configured"}
+              </Detail>
+            </dl>
+          </Card>
+          <TargetHistory key={branchId} id={branchId} kind="BRANCH" label={detail.data.branchCode + " · " + detail.data.branchName} />
+        </>}
+      </> : <>
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold">Branches</h1>
@@ -325,19 +394,18 @@ export default function BranchesPage() {
                 <th scope="col" className="px-4 py-3 font-medium">Bank</th>
                 <th scope="col" className="px-4 py-3 font-medium">Region / district</th>
                 <th scope="col" className="px-4 py-3 font-medium">Status</th>
-                <th scope="col" className="px-4 py-3 text-right font-medium">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y">
               {query.isLoading ? (
                 <tr>
-                  <td colSpan={5} className="px-4 py-10 text-center text-muted-foreground">
+                  <td colSpan={4} className="px-4 py-10 text-center text-muted-foreground">
                     Loading branches...
                   </td>
                 </tr>
               ) : query.isError ? (
                 <tr>
-                  <td colSpan={5} className="px-4 py-10 text-center">
+                  <td colSpan={4} className="px-4 py-10 text-center">
                     <p className="text-destructive">Branches could not be loaded.</p>
                     <Button type="button" variant="outline" className="mt-3" onClick={() => void query.refetch()}>
                       Try again
@@ -346,7 +414,7 @@ export default function BranchesPage() {
                 </tr>
               ) : branches.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-4 py-10 text-center text-muted-foreground">
+                  <td colSpan={4} className="px-4 py-10 text-center text-muted-foreground">
                     {hasFilters ? "No branches match these filters." : "No branches have been added yet."}
                   </td>
                 </tr>
@@ -354,7 +422,7 @@ export default function BranchesPage() {
                 branches.map((branch) => (
                   <tr key={branch._id} className="align-top">
                     <td className="px-4 py-3">
-                      <p className="font-semibold">{branch.branchName}</p>
+                      <Link className="font-semibold text-primary hover:underline" to={`/admin/branches/${branch._id}`}>{branch.branchName}</Link>
                       <p className="mt-1 text-muted-foreground">{branch.branchCode}</p>
                     </td>
                     <td className="px-4 py-3">
@@ -373,47 +441,6 @@ export default function BranchesPage() {
                     </td>
                     <td className="px-4 py-3">
                       <BranchStatus active={branch.isActive} />
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="flex justify-end gap-1">
-                        <Button
-                          type="button"
-                          size="icon"
-                          variant="ghost"
-                          aria-label={`View ${branch.branchCode}`}
-                          onClick={() => setBranchToView(branch)}
-                        >
-                          <Eye />
-                        </Button>
-                        <Button
-                          type="button"
-                          size="icon"
-                          variant="ghost"
-                          aria-label={`Edit ${branch.branchCode}`}
-                          onClick={() => setBranchToEdit(branch)}
-                        >
-                          <Pencil />
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          aria-label={`${branch.isActive ? "Deactivate" : "Activate"} ${branch.branchCode}`}
-                          disabled={statusMutation.isPending}
-                          onClick={() => setBranchToChangeStatus(branch)}
-                        >
-                          {branch.isActive ? "Deactivate" : "Activate"}
-                        </Button>
-                        <Button
-                          type="button"
-                          size="icon"
-                          variant="ghost"
-                          aria-label={`Delete ${branch.branchCode}`}
-                          onClick={() => setBranchToDelete(branch)}
-                        >
-                          <Trash2 />
-                        </Button>
-                      </div>
                     </td>
                   </tr>
                 ))
@@ -457,6 +484,7 @@ export default function BranchesPage() {
           </div>
         )}
       </Card>
+      </>}
 
       <BranchFormDialog
         key={branchToEdit?._id ?? "new"}
@@ -550,46 +578,6 @@ export default function BranchesPage() {
         </DialogContent>
       </Dialog>
 
-      <Dialog
-        open={Boolean(branchToView)}
-        onOpenChange={(open) => {
-          if (!open) setBranchToView(null);
-        }}
-      >
-        <DialogContent>
-          <DialogTitle>{branchToView?.branchName ?? "Branch details"}</DialogTitle>
-          <DialogDescription>
-            Branch code {branchToView?.branchCode}
-          </DialogDescription>
-          {branchToView && (
-            <dl className="mt-4 grid gap-4 sm:grid-cols-2">
-              <Detail label="Bank">
-                {typeof branchToView.bankId === "string"
-                  ? "Unknown bank"
-                  : `${branchToView.bankId.bankName} (${branchToView.bankId.bankCode})`}
-              </Detail>
-              <Detail label="Status">
-                {branchToView.isActive ? "Active" : "Inactive"}
-              </Detail>
-              <Detail label="Region">
-                {typeof branchToView.regionId === "string" || !branchToView.regionId
-                  ? "Not mapped"
-                  : branchToView.regionId.name}
-              </Detail>
-              <Detail label="District">
-                {typeof branchToView.districtId === "string" || !branchToView.districtId
-                  ? "Not mapped"
-                  : `${branchToView.districtId.districtName} · ${branchToView.districtId.pinCode}`}
-              </Detail>
-              <Detail label="City">{branchToView.city}</Detail>
-              <Detail label="Address">{branchToView.address}</Detail>
-              <Detail label="Map coordinates">
-                {branchToView.location?.coordinates.join(", ") ?? "Not configured"}
-              </Detail>
-            </dl>
-          )}
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }

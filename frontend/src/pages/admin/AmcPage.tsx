@@ -99,14 +99,14 @@ export default function AmcPage() {
   const generateRecords = async () => {
     if (!canGenerate || generateMutation.isPending) return;
     const confirmed = window.confirm(
-      `Generate AMC records for ${month}/${year}? This processes all active eligible ATMs with an assigned AMC-responsible employee. Existing ATM/month records will be skipped.`,
+      `Generate Audit records for ${month}/${year}? This processes all active eligible ATMs with an assigned Audit-responsible employee. Existing ATM/month records will be skipped.`,
     );
     if (!confirmed) return;
     setGenerationResult(null);
     try {
       const result = await generateMutation.mutateAsync({ month, year });
       setGenerationResult(result);
-      toast.success(`AMC generation finished: ${result.created} created, ${result.skipped} skipped.`);
+      toast.success(`Audit generation finished: ${result.created} created, ${result.skipped} skipped.`);
     } catch (error) {
       toast.error(getAdminAMCErrorMessage(error));
     }
@@ -118,10 +118,10 @@ export default function AmcPage() {
         <div>
           <div className="flex items-center gap-3">
             <CalendarCheck className="size-6 text-primary" aria-hidden="true" />
-            <h1 className="text-2xl font-bold sm:text-3xl">AMC Management</h1>
+            <h1 className="text-2xl font-bold sm:text-3xl">Audit Management</h1>
           </div>
           <p className="mt-2 text-sm text-muted-foreground">
-            Review monthly AMC records and configure responsibility from each ATM.
+            Review monthly Audit records and configure responsibility from each ATM.
           </p>
         </div>
         <Button
@@ -129,7 +129,7 @@ export default function AmcPage() {
           onClick={() => void generateRecords()}
           disabled={!canGenerate || generateMutation.isPending}
         >
-          {generateMutation.isPending ? "Generating..." : `Generate AMC for ${month}/${year}`}
+          {generateMutation.isPending ? "Generating..." : `Generate Audit for ${month}/${year}`}
         </Button>
       </header>
 
@@ -181,7 +181,7 @@ export default function AmcPage() {
             </select>
           </div>
           <div>
-            <label htmlFor="admin-amc-search" className="mb-1 block text-sm font-medium">Search AMC ID</label>
+            <label htmlFor="admin-amc-search" className="mb-1 block text-sm font-medium">Search Audit ID</label>
             <input
               id="admin-amc-search"
               type="search"
@@ -214,7 +214,7 @@ export default function AmcPage() {
         <div className="space-y-3" role="status">
           <div className="h-28 animate-pulse rounded-lg border bg-muted/40" />
           <div className="h-28 animate-pulse rounded-lg border bg-muted/40" />
-          <span className="sr-only">Loading AMC records...</span>
+          <span className="sr-only">Loading Audit records...</span>
         </div>
       )}
 
@@ -222,7 +222,7 @@ export default function AmcPage() {
         <Card>
           <CardContent className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
             <div role="alert">
-              <p className="font-medium text-destructive">Could not load AMC records.</p>
+              <p className="font-medium text-destructive">Could not load Audit records.</p>
               <p className="mt-1 text-sm text-muted-foreground">{getAdminAMCErrorMessage(listQuery.error)}</p>
             </div>
             <Button type="button" variant="outline" onClick={() => void listQuery.refetch()} disabled={listQuery.isFetching}>
@@ -236,16 +236,16 @@ export default function AmcPage() {
       {listState === "empty" && (
         <Card>
           <CardContent className="p-8 text-center">
-            <p className="font-medium">No AMC records match these filters.</p>
+            <p className="font-medium">No Audit records match these filters.</p>
             <p className="mt-1 text-sm text-muted-foreground">
-              Assign an eligible AMC responsible employee from an ATM Details page before generating records.
+              Assign an eligible Audit responsible employee from an ATM Details page before generating records.
             </p>
           </CardContent>
         </Card>
       )}
 
       {listState === "ready" && (
-        <section aria-label="AMC records" className="space-y-3">
+        <section aria-label="Audit records" className="space-y-3">
           {amcs.map((amc) => {
             const atm = atmReference(amc);
             return (
@@ -259,7 +259,7 @@ export default function AmcPage() {
                         className="underline-offset-4 hover:underline focus-visible:underline"
                       >
                         {getATMDisplayId(atm) || "ATM unavailable"}
-                        <span className="sr-only"> — inspect AMC details</span>
+                        <span className="sr-only"> — inspect Audit details</span>
                       </Link>
                     </CardTitle>
                     {atm?.locationName && <p className="mt-1 text-sm text-muted-foreground">{atm.locationName}</p>}
@@ -267,7 +267,7 @@ export default function AmcPage() {
                       to={`/admin/amc/${encodeURIComponent(amc._id)}`}
                       className="mt-2 inline-flex min-h-11 items-center text-sm font-medium text-primary hover:underline"
                     >
-                      Inspect AMC work and evidence
+                      Inspect Audit work and evidence
                     </Link>
                   </div>
                   <Badge variant={statusVariant(amc.status)}>{formatAdminAMCStatus(amc.status)}</Badge>
@@ -275,7 +275,7 @@ export default function AmcPage() {
                 <CardContent className="grid gap-4 border-t pt-4 sm:grid-cols-2 lg:grid-cols-4">
                   <Detail label="Bank" value={populatedName(amc.bankId)} />
                   <Detail label="Customer" value={populatedName(amc.customerId)} />
-                  <Detail label="AMC period" value={`${amc.month}/${amc.year}`} />
+                  <Detail label="Audit period" value={`${amc.month}/${amc.year}`} />
                   <Detail label="Responsible employee" value={populatedName(amc.employeeId)} />
                   <Detail label="Deadline" value={displayDate(amc.deadlineDate)} />
                   <Detail label="Visit date" value={displayDate(amc.visitDate)} />
@@ -287,7 +287,7 @@ export default function AmcPage() {
                         to={`/admin/atms/${atm._id}`}
                         className="inline-flex min-h-11 items-center rounded-md border px-4 text-sm font-medium hover:bg-muted"
                       >
-                        Manage ATM assignment and AMC responsibility
+                        Manage ATM assignment and Audit responsibility
                       </Link>
                     </div>
                   )}

@@ -147,6 +147,7 @@ function AuthenticatedApplication() {
             />
             <Route path="/admin/banks" element={<BanksPage />} />
             <Route path="/admin/branches" element={<BranchesPage />} />
+            <Route path="/admin/branches/:branchId" element={<BranchesPage />} />
             <Route path="/admin/banks/:bankId" element={<BankDetailPage />} />
             <Route path="/admin/regions" element={<RegionsPage />} />
             <Route

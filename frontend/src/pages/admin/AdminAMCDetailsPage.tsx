@@ -139,18 +139,18 @@ function BackToAMCs() {
       })}
     >
       <ArrowLeft className="size-4" aria-hidden="true" />
-      Back to AMC records
+      Back to Audit records
     </Link>
   );
 }
 
 function LoadingState() {
   return (
-    <div className="space-y-5" role="status" aria-label="Loading AMC details">
+    <div className="space-y-5" role="status" aria-label="Loading Audit details">
       <div className="h-44 animate-pulse rounded-xl border bg-muted/40" />
       <div className="h-64 animate-pulse rounded-xl border bg-muted/40" />
       <div className="h-48 animate-pulse rounded-xl border bg-muted/40" />
-      <span className="sr-only">Loading AMC details...</span>
+      <span className="sr-only">Loading Audit details...</span>
     </div>
   );
 }
@@ -195,9 +195,9 @@ export default function AdminAMCDetailsPage() {
         <BackToAMCs />
         <Card className="border-destructive/30">
           <CardContent className="p-5" role="alert">
-            <h2 className="font-semibold">Invalid AMC reference</h2>
+            <h2 className="font-semibold">Invalid Audit reference</h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              The AMC ID in this link is not valid.
+              The Audit ID in this link is not valid.
             </p>
           </CardContent>
         </Card>
@@ -225,11 +225,11 @@ export default function AdminAMCDetailsPage() {
           <CardContent className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
             <div role="alert">
               <h2 className="font-semibold">
-                {notFound ? "AMC record not found" : "Could not load AMC details"}
+                {notFound ? "Audit record not found" : "Could not load Audit details"}
               </h2>
               <p className="mt-1 text-sm text-muted-foreground">
                 {notFound
-                  ? "This AMC may have been deleted or does not exist."
+                  ? "This Audit may have been deleted or does not exist."
                   : amcQuery.error instanceof Error
                     ? amcQuery.error.message
                     : "Please try again."}
@@ -268,10 +268,10 @@ export default function AdminAMCDetailsPage() {
           <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0">
               <p className="text-xs font-semibold uppercase tracking-[0.14em] text-teal-700">
-                Admin AMC inspection
+                Admin Audit inspection
               </p>
               <h1 className="mt-1 break-words text-2xl font-bold tracking-tight sm:text-3xl">
-                {amc.amcId || "AMC details"}
+                {amc.amcId || "Audit details"}
               </h1>
               <p className="mt-2 text-sm text-muted-foreground">
                 Maintenance period {amc.month}/{amc.year}
@@ -415,7 +415,7 @@ export default function AdminAMCDetailsPage() {
             {photos.length} available
             {typeof amc.photoCount === "number" &&
               amc.photoCount !== photos.length &&
-              ` · ${amc.photoCount} recorded on AMC`}
+              ` · ${amc.photoCount} recorded on Audit`}
           </p>
         </CardHeader>
         <CardContent>

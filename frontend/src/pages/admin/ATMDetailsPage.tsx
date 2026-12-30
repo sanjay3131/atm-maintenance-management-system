@@ -1,3 +1,4 @@
+import TargetHistory from "./TargetHistory";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -312,7 +313,7 @@ export default function ATMDetailsPage() {
       ? `${selectedAMCResponsibleEmployee.employeeCode} — ${getEmployeeName(selectedAMCResponsibleEmployee)}`
       : "no employee";
     const confirmed = window.confirm(
-      `${employeeId ? `Assign ${selectedEmployeeName}` : "Clear AMC responsibility"} for ATM ${getATMDisplayId(atm)}? This affects future generated AMC records; existing AMC assignments will not change.`,
+      `${employeeId ? `Assign ${selectedEmployeeName}` : "Clear Audit responsibility"} for ATM ${getATMDisplayId(atm)}? This affects future generated Audit records; existing Audit assignments will not change.`,
     );
     if (!confirmed) return;
     setAMCResponsibleEmployee.mutate(
@@ -322,8 +323,8 @@ export default function ATMDetailsPage() {
           setAMCResponsibleDraft(undefined);
           toast.success(
             employeeId
-              ? "AMC responsible employee updated."
-              : "AMC responsibility cleared.",
+              ? "Audit responsible employee updated."
+              : "Audit responsibility cleared.",
           );
         },
         onError: (error) => {
@@ -331,7 +332,7 @@ export default function ATMDetailsPage() {
           const message = isAxiosError<{ message?: string }>(error)
             ? error.response?.data?.message
             : undefined;
-          toast.error(message || "AMC responsibility could not be updated.");
+          toast.error(message || "Audit responsibility could not be updated.");
           void refetch();
         },
       },
@@ -726,12 +727,12 @@ export default function ATMDetailsPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>AMC Responsible</CardTitle>
+          <CardTitle>Audit Responsible</CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">
           <p className="text-sm text-muted-foreground">
-            This responsibility is used when generating future AMC records.
-            Changing it does not reassign existing AMC records.
+            This responsibility is used when generating future Audit records.
+            Changing it does not reassign existing Audit records.
           </p>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
             <Select
@@ -750,7 +751,7 @@ export default function ATMDetailsPage() {
                   placeholder={
                     employeesLoading
                       ? "Loading assigned employees..."
-                      : "Select AMC responsible employee"
+                      : "Select Audit responsible employee"
                   }
                 >
                   {displayedAMCResponsibleDraft === NOT_ASSIGNED
@@ -812,13 +813,13 @@ export default function ATMDetailsPage() {
             !employeesError &&
             eligibleAssignedEmployees.length === 0 && (
               <p className="text-sm text-muted-foreground">
-                Assign an active employee to this ATM before setting AMC
+                Assign an active employee to this ATM before setting Audit
                 responsibility.
               </p>
             )}
           {!currentAMCResponsibleIsEligible && (
             <p className="text-sm text-destructive">
-              The configured AMC responsible employee is no longer eligible or
+              The configured Audit responsible employee is no longer eligible or
               assigned. Select an eligible assigned employee or clear the
               responsibility.
             </p>
@@ -826,6 +827,7 @@ export default function ATMDetailsPage() {
         </CardContent>
       </Card>
 
+      <TargetHistory key={atm._id} id={atm._id} kind="ATM" label={[getATMDisplayId(atm), atm.bankId?.bankName, atm.locationName].filter(Boolean).join(" · ")} />
       {!atm.locationConfigured && atm.location && (
         <p className="flex items-center gap-2 text-sm text-muted-foreground">
           <MapPin className="size-4" />

@@ -236,6 +236,7 @@ export const jobFilterSchema = z
     workType: z.string().optional(),
     employeeId: z.string().optional(),
     atmId: z.string().optional(),
+    historyKind: z.enum(["regular", "recurring"]).optional(),
     targetType: z.enum(["ATM", "BRANCH"]).optional(),
     branchId: z
       .string()
