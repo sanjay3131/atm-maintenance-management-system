@@ -478,7 +478,7 @@ export const getAllComplaints = asyncHandler(async (req, res) => {
             return acc;
           }, {}),
           today: todayCount,
-          total,
+          total: statusCounts.reduce((sum, row) => sum + row.count, 0),
         },
         pagination: {
           page: pageNum,

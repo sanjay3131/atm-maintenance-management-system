@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { useState } from "react";
 import { isAxiosError } from "axios";
 import {
@@ -486,13 +487,13 @@ export default function AdminAttendancePage() {
             <CalendarDays aria-hidden="true" className="size-4" />
             Times shown in {BUSINESS_TIME_ZONE}
           </div>
-          <a
-            href="/admin/attendance/reports"
+          <Link
+            to="/admin/attendance/reports"
             className="inline-flex min-h-11 items-center gap-2 rounded-md border px-3 text-sm font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <ChartNoAxesCombined aria-hidden="true" className="size-4" />
             Reports
-          </a>
+          </Link>
         </div>
       </header>
 
@@ -761,7 +762,7 @@ export default function AdminAttendancePage() {
                       <th scope="col" className="px-4 py-3 font-medium">
                         Origin
                       </th>
-                      <th scope="col" className="px-4 py-3 font-medium">
+                      <th scope="col" className="sticky right-0 bg-background px-4 py-3 font-medium">
                         Actions
                       </th>
                     </tr>
@@ -846,7 +847,7 @@ export default function AdminAttendancePage() {
                         <td className="px-4 py-3 text-muted-foreground">
                           {getOriginLabel(record.attendance.statusOrigin)}
                         </td>
-                        <td className="px-4 py-3">
+                        <td className="sticky right-0 bg-background border-l px-4 py-3">
                           {record.employee.role === "employee" && (
                             <Button
                               type="button"

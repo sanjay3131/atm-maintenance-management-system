@@ -346,6 +346,7 @@ export const getRecentActivity = asyncHandler(async (req, res) => {
   // Get recent jobs
   const recentJobs = await Job.find({ isDeleted: false })
     .populate("atmId", "atmId clientAtmId locationName")
+    .populate("branchId", "branchName branchCode")
     .populate("assignedEmployeeId", "firstName lastName")
     .populate("createdBy", "firstName lastName")
     .sort({ updatedAt: -1 })
@@ -355,6 +356,7 @@ export const getRecentActivity = asyncHandler(async (req, res) => {
   // Get recent complaints
   const recentComplaints = await Complaint.find({ isDeleted: false })
     .populate("atmId", "atmId clientAtmId locationName")
+    .populate("branchId", "branchName branchCode")
     .populate("createdBy", "firstName lastName")
     .sort({ updatedAt: -1 })
     .limit(limitNum)
@@ -368,8 +370,8 @@ export const getRecentActivity = asyncHandler(async (req, res) => {
       title: j.title,
       status: j.status,
       identifier: j.jobId,
-      atmName: j.atmId?.locationName || "Unknown ATM",
-      atmId: j.atmId?.atmId || "",
+      atmName: j.targetType === "BRANCH" ? (j.branchId?.branchName || "Branch") : (j.atmId?.locationName || "Unknown ATM"),
+      atmId: j.branchId?.branchCode || j.atmId?.atmId || "",
       clientAtmId: j.atmId?.clientAtmId || null,
       employeeName: j.assignedEmployeeId
         ? `${j.assignedEmployeeId.firstName} ${j.assignedEmployeeId.lastName}`
@@ -386,8 +388,8 @@ export const getRecentActivity = asyncHandler(async (req, res) => {
       title: c.title,
       status: c.status,
       identifier: c.complaintNumber,
-      atmName: c.atmId?.locationName || "Unknown ATM",
-      atmId: c.atmId?.atmId || "",
+      atmName: c.targetType === "BRANCH" ? (c.branchId?.branchName || "Branch") : (c.atmId?.locationName || "Unknown ATM"),
+      atmId: c.branchId?.branchCode || c.atmId?.atmId || "",
       clientAtmId: c.atmId?.clientAtmId || null,
       employeeName: null,
       createdBy: c.createdBy

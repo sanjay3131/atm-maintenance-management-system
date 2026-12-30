@@ -1529,24 +1529,27 @@ export const getAllJobs = asyncHandler(async (req, res) => {
     });
   }
 
-  let matchingATMIds;
-  if (atmConditions.length > 0) {
-    matchingATMIds = await ATM.distinct("_id", {
-      $and: [{ isDeleted: false }, ...atmConditions],
-    });
-    query.atmId = atmId
-      ? matchingATMIds.some((id) => id.toString() === atmId)
-        ? atmId
-        : { $in: [] }
-      : { $in: matchingATMIds };
-  } else if (atmId) {
-    query.atmId = atmId;
+  const targetConditions = [];
+  let geography;
+  if (atmConditions.length) {
+    const scope = { $and: [{ isDeleted: false }, ...atmConditions] };
+    const [atmIds, branchIds] = await Promise.all([
+      ATM.distinct("_id", scope),
+      Branch.distinct("_id", scope),
+    ]);
+    geography = {
+      $or: [
+        { atmId: { $in: atmIds } },
+        { targetType: "BRANCH", branchId: { $in: branchIds } },
+      ],
+    };
+    targetConditions.push(geography);
   }
 
   if (branchId && !/^[0-9a-fA-F]{24}$/.test(branchId)) {
     throw new ApiError(400, "Invalid branchId");
   }
-  const targetConditions = [];
+
   if (targetType === "ATM") {
     targetConditions.push({
       $or: [
@@ -1614,9 +1617,9 @@ export const getAllJobs = asyncHandler(async (req, res) => {
   const total = await Job.countDocuments(query);
 
   let statusCounts;
-  if ((bankId || districtId || regionId) && !isCustomer) {
+  if (geography && isAdmin && (bankId || districtId || regionId)) {
     const groupedCounts = await Job.aggregate([
-      { $match: { isDeleted: false, atmId: { $in: matchingATMIds ?? [] } } },
+      { $match: { isDeleted: false, ...geography } },
       {
         $group: {
           _id: "$status",

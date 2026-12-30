@@ -19,7 +19,7 @@ export const loginApi = axios.create(apiConfig);
 
 let isRefreshing = false;
 
-let refreshSubscribers: Array<(token: string) => void> = [];
+let refreshSubscribers: Array<{ resolve: (token: string) => void; reject: (error: unknown) => void }> = [];
 const authCleanupHandledErrors = new WeakSet<object>();
 
 export const wasAuthCleanupHandled = (error: unknown) =>
@@ -27,12 +27,8 @@ export const wasAuthCleanupHandled = (error: unknown) =>
   error !== null &&
   authCleanupHandledErrors.has(error);
 
-const subscribeToRefresh = (callback: (token: string) => void) => {
-  refreshSubscribers.push(callback);
-};
-
 const notifyRefreshSubscribers = (token: string) => {
-  refreshSubscribers.forEach((callback) => callback(token));
+  refreshSubscribers.forEach((subscriber) => subscriber.resolve(token));
   refreshSubscribers = [];
 };
 
@@ -79,11 +75,11 @@ api.interceptors.response.use(
 
     if (isRefreshing) {
       return new Promise((resolve, reject) => {
-        subscribeToRefresh((newToken) => {
+        refreshSubscribers.push({ reject, resolve(newToken) {
           originalRequest.headers.Authorization = `Bearer ${newToken}`;
 
           api(originalRequest).then(resolve).catch(reject);
-        });
+        } });
       });
     }
 
@@ -102,6 +98,7 @@ api.interceptors.response.use(
 
       return api(originalRequest);
     } catch (refreshError) {
+      refreshSubscribers.forEach((subscriber) => subscriber.reject(refreshError));
       refreshSubscribers = [];
       if (
         axios.isAxiosError(refreshError) &&

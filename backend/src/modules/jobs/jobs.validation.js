@@ -242,6 +242,8 @@ export const jobFilterSchema = z
       .regex(/^[0-9a-fA-F]{24}$/, "Invalid Branch ID")
       .optional(),
     customerId: z.string().optional(),
+    bankId: z.string().optional(),
+    regionId: z.string().optional(),
     districtId: z.string().optional(),
     bank: z.string().optional(),
     fromDate: z.string().optional(),
