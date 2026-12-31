@@ -137,26 +137,26 @@ export default function AdminSidebar({
       {navItems
         .filter((item) => !item.superAdminOnly || userType === "superAdmin")
         .map((item) => {
-        const Icon = item.icon;
+          const Icon = item.icon;
 
-        return (
-          <NavLink
-            key={item.path}
-            to={item.path}
-            end={item.path === "/admin"}
-            onClick={onNavigate}
-            className={({ isActive }) =>
-              `flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition   ${
-                isActive
-                  ? "bg-gradient-to-r from-orange-600 to-orange-400 text-white font-bold"
-                  : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"
-              }`
-            }
-          >
-            <Icon className="h-5 w-5" />
-            {item.label}
-          </NavLink>
-        );
+          return (
+            <NavLink
+              key={item.path}
+              to={item.path}
+              end={item.path === "/admin"}
+              onClick={onNavigate}
+              className={({ isActive }) =>
+                `flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition   ${
+                  isActive
+                    ? "bg-gradient-to-r from-orange-600 to-orange-400 text-white font-bold"
+                    : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"
+                }`
+              }
+            >
+              <Icon className="h-5 w-5" />
+              {item.label}
+            </NavLink>
+          );
         })}
     </nav>
   );
