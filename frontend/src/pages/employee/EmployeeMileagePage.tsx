@@ -1,3 +1,4 @@
+import { EmployeeMaintenance } from "@/features/vehicles/EmployeeMaintenance";
 import { useState, type FormEvent } from "react";
 import { isAxiosError } from "axios";
 import { Bike, Check, Gauge, RefreshCw, Repeat2 } from "lucide-react";
@@ -346,6 +347,7 @@ export default function EmployeeMileagePage() {
 
   return (
     <main className="mx-auto w-full max-w-4xl space-y-5 p-3 pb-8 sm:p-6">
+      <EmployeeMaintenance mode="issue" />
       <header className="flex flex-wrap items-start justify-between gap-3 border-b pb-4">
         <div>
           <h1 className="text-2xl font-semibold">{t("Daily bike mileage")}</h1>

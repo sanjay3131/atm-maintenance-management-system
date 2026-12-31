@@ -1,3 +1,4 @@
+import { EmployeeMaintenance, useMaintenance } from "@/features/vehicles/EmployeeMaintenance";
 import { useState } from "react";
 import { isAxiosError } from "axios";
 import { ArrowLeft, CalendarClock, Clock3, LogIn, LogOut } from "lucide-react";
@@ -252,6 +253,7 @@ export default function EmployeeAttendancePage() {
     limit: HISTORY_PAGE_SIZE,
   });
   const recentQuery = useRecentMyAttendance();
+  const maintenance = useMaintenance();
   const checkInMutation = useCheckIn();
   const checkOutMutation = useCheckOut();
   const recentRecords = recentQuery.data?.records ?? [];
@@ -268,6 +270,7 @@ export default function EmployeeAttendancePage() {
       await checkInMutation.mutateAsync();
       toast.success(t("You are checked in."));
     } catch (error) {
+      void maintenance.refetch();
       toast.error(getErrorMessage(error, t, language));
     }
   };
@@ -385,6 +388,7 @@ export default function EmployeeAttendancePage() {
                   {t("Retry status")}
                 </Button>
               )}
+              <EmployeeMaintenance mode="attendance" />
               {actionError && (
                 <p className="mt-2 text-sm text-destructive" role="alert">
                   {getErrorMessage(actionError, t, language)}
@@ -396,7 +400,7 @@ export default function EmployeeAttendancePage() {
                 type="button"
                 className="min-h-12 w-full min-w-0 whitespace-normal text-center leading-snug sm:w-auto sm:whitespace-nowrap"
                 onClick={() => void checkIn()}
-                disabled={checkingIn || checkingOut || cannotCheckIn}
+                disabled={maintenance.locked || checkingIn || checkingOut || cannotCheckIn}
                 aria-label={t("Check In")}
               >
                 <LogIn aria-hidden="true" />

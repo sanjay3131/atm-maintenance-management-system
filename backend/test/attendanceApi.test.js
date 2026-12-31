@@ -1,3 +1,4 @@
+import { Report } from "../src/modules/vehicles/maintenance.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import mongoose from "mongoose";
@@ -48,6 +49,7 @@ const invoke = (handler, req) =>
 
 async function withModelMocks(callback) {
   const originals = [
+    [Report, "exists", Report.exists],
     [Employee, "findOne", Employee.findOne],
     [Employee, "findById", Employee.findById],
     [Attendance, "findOne", Attendance.findOne],
@@ -59,6 +61,7 @@ async function withModelMocks(callback) {
   ];
   const state = { attendanceDocuments: [], entryAudits: [] };
 
+  Report.exists = async () => ({ _id: "submitted" });
   Employee.findOne = () => ({
     populate: async () => ({
       _id: employeeId,

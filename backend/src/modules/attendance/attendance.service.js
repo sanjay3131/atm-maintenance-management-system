@@ -1,3 +1,4 @@
+import { checklistRequired } from "../vehicles/maintenance.js";
 import mongoose from "mongoose";
 import ApiError from "../../utils/ApiError.js";
 import Attendance from "./attendance.model.js";
@@ -784,6 +785,7 @@ export const checkInForEmployee = async (authenticatedUser, now = new Date()) =>
       attendanceDate,
     });
     if (existing) throw conflict("Attendance already exists for this business date");
+    if (await checklistRequired(employee._id, checkInAt)) throw conflict("Submit the weekly vehicle checklist before checking in");
 
     return await Attendance.create({
       employeeId: employee._id,

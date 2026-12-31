@@ -1,4 +1,6 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { EmployeeMaintenance } from "../src/features/vehicles/EmployeeMaintenance";
+import { waitFor, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { formatWorkedDuration } from "../src/features/attendance/attendance.utils";
@@ -9,6 +11,8 @@ import SupervisorEmployeeDetailsPage from "../src/pages/supervisor/SupervisorEmp
 import EmployeeAttendanceCalendar from "../src/features/attendance/components/EmployeeAttendanceCalendar";
 
 const mocks = vi.hoisted(() => ({
+  get: vi.fn(),
+  post: vi.fn(),
   useAdminAttendanceDashboard: vi.fn(),
   useAttendanceStatusOverrideAudit: vi.fn(),
   useSetAttendanceStatusOverride: vi.fn(),
@@ -24,6 +28,20 @@ const mocks = vi.hoisted(() => ({
   useSupervisorEmployeeAMC: vi.fn(),
   useEmployeeWorkHistory: vi.fn(),
 }));
+
+vi.mock("@/features/auth/auth-context", () => ({
+  useAuth: () => ({ user: { _id: "user-1" } }),
+}));
+vi.mock("@/lib/axios", () => ({ default: { get: mocks.get, post: mocks.post } }));
+
+function renderEmployee() {
+  return render(
+    <QueryClientProvider client={new QueryClient()}>
+      <EmployeeMaintenance mode="auto" />
+      <EmployeeAttendancePage />
+    </QueryClientProvider>,
+  );
+}
 
 vi.mock("@/features/attendance/hooks/useAdminAttendance", () => ({
   useAdminAttendanceDashboard: mocks.useAdminAttendanceDashboard,
@@ -188,11 +206,35 @@ describe("attendance status displays", () => {
       isPending: false,
     });
 
-    render(<AdminAttendancePage />);
+    render(<MemoryRouter><AdminAttendancePage /></MemoryRouter>);
 
     expect(screen.getAllByText("Present").length).toBeGreaterThan(0);
     expect(screen.getByText("Open")).toBeTruthy();
     expect(screen.getByText("6h 0m")).toBeTruthy();
+  });
+
+  it("locks check-in after dismissal and unlocks on pending submission without a bill", async () => {
+    mocks.useMyAttendance.mockReturnValue(makeQuery([]));
+    mocks.useRecentMyAttendance.mockReturnValue(makeQuery([]));
+    mocks.useCheckIn.mockReturnValue({ mutateAsync: vi.fn(), isPending: false });
+    mocks.useCheckOut.mockReturnValue({ mutateAsync: vi.fn(), isPending: false });
+    const data = {
+      week: "2026-10-05", submitted: false,
+      vehicles: [{ id: "bike", registration: "TN01", km: 100, items: [
+        { item: "pressure", status: "Pending", remaining: null },
+      ] }],
+    };
+    mocks.get.mockImplementation(async () => ({ data: { ...data } }));
+    mocks.post.mockImplementation(async () => { data.submitted = true; });
+    renderEmployee();
+    fireEvent.click(await screen.findByText("Close"));
+    const checkIn = screen.getByLabelText("Check In") as HTMLButtonElement;
+    expect(checkIn.disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Vehicle maintenance checklist" }));
+    fireEvent.change(await screen.findByLabelText("Tyre air pressure check"), { target: { value: "Pending" } });
+    fireEvent.click(screen.getByText("Submit"));
+    await waitFor(() => expect(checkIn.disabled).toBe(false));
+    expect(mocks.post).toHaveBeenCalledTimes(1);
   });
 
   it("shows attendance status separately from closed session in employee history", () => {
@@ -201,7 +243,8 @@ describe("attendance status displays", () => {
     mocks.useCheckIn.mockReturnValue({ mutateAsync: vi.fn(), isPending: false, error: null });
     mocks.useCheckOut.mockReturnValue({ mutateAsync: vi.fn(), isPending: false, error: null });
 
-    render(<EmployeeAttendancePage />);
+    mocks.get.mockResolvedValue({ data: { vehicles: [] } });
+    renderEmployee();
 
     expect(screen.getAllByText("Incomplete").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Closed").length).toBeGreaterThan(0);

@@ -1,3 +1,4 @@
+import { MaintenanceHistory } from "@/features/vehicles/AdminMaintenance";
 import { useState, type FormEvent } from "react";
 import { useParams } from "react-router-dom";
 import { isAxiosError } from "axios";
@@ -427,6 +428,7 @@ export default function VehicleDetailsPage() {
           </Button>
         </div>
       </header>
+      <MaintenanceHistory id={vehicleId} />
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(20rem,0.9fr)]">
         <Card>

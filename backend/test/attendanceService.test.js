@@ -1,3 +1,4 @@
+import { Report } from "../src/modules/vehicles/maintenance.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import mongoose from "mongoose";
@@ -73,6 +74,7 @@ async function withMocks(
   callback,
 ) {
   const originals = [
+    [Report, "exists", Report.exists],
     [Employee, "findOne", Employee.findOne],
     [Employee, "findById", Employee.findById],
     [Employee, "find", Employee.find],
@@ -106,6 +108,7 @@ async function withMocks(
     },
   });
 
+  Report.exists = async () => ({ _id: "submitted" });
   Employee.findOne = (filter) => {
     state.employeeQueries.push(filter);
     return findQuery(employee);

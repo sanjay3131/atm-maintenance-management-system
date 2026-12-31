@@ -25,7 +25,7 @@ export const persistNotificationsInTransaction = async ({
 }) => {
   if (!session) throw new TypeError("A database session is required");
   if (!notifications.length) return [];
-  return Notification.create(notifications, { session });
+  return Notification.create(notifications, { session, ordered: true });
 };
 
 export const emitPersistedNotifications = (notifications) => {

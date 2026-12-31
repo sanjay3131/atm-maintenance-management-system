@@ -1,3 +1,4 @@
+import { AdminMaintenance } from "@/features/vehicles/AdminMaintenance";
 import { useState, type FormEvent } from "react";
 import { isAxiosError } from "axios";
 import { CalendarClock, RefreshCw, Wrench } from "lucide-react";
@@ -131,11 +132,12 @@ export default function VehicleServiceManagementPage() {
         <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
           Maintenance
         </p>
-        <h1 className="mt-1 text-2xl font-semibold">Oil service management</h1>
+        <h1 className="mt-1 text-2xl font-semibold">Vehicle service management</h1>
         <p className="mt-1 text-sm text-muted-foreground">
           Configure the fleet interval and preserve each verified service event.
         </p>
       </header>
+      <AdminMaintenance />
 
       <div className="grid gap-4 xl:grid-cols-2">
         <Card>

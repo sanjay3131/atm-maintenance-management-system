@@ -1,3 +1,4 @@
+import maintenance from "./maintenance.routes.js";
 import { Router } from "express";
 import ApiError from "../../utils/ApiError.js";
 import { verifyAccessToken } from "../../middlewares/auth.middleware.js";
@@ -83,6 +84,7 @@ const router = Router();
 const adminRoles = authorizeRoles("admin", "superAdmin");
 
 router.use(verifyAccessToken);
+router.use("/maintenance", maintenance);
 
 router.get(
   "/employee/daily-mileage",
