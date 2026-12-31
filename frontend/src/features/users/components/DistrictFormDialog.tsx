@@ -241,7 +241,7 @@ export default function DistrictFormDialog({
                     setBankId(event.target.value);
                     setSelectedRegionId("");
                   }}
-                  disabled={banksLoading}
+                  disabled={banksLoading || Boolean(initialBankId)}
                   className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm"
                   required
                 >

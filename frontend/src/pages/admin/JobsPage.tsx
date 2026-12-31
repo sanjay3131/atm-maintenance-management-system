@@ -199,7 +199,7 @@ export default function JobsPage() {
   const [target, setTarget] = useState<"ATM" | "BRANCH" | "ALL">("ALL");
   const [status, setStatus] = useState<JobStatus | typeof ALL>(() => {
     const initial = new URLSearchParams(location.search).get("status");
-    return initial === "PENDING" || initial === "IN_PROGRESS" ? initial : ALL;
+    return jobStatuses.find(value => value === initial) ?? ALL;
   });
   const [priority, setPriority] = useState<JobPriority | typeof ALL>(ALL);
   const [workType, setWorkType] = useState<JobWorkType | typeof ALL>(ALL);

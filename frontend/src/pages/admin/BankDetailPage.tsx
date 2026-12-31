@@ -70,6 +70,7 @@ import type { District } from "@/features/users/types/district.types";
 const ALL = "ALL";
 
 type BankTab =
+  | "quick"
   | "overview"
   | "atms"
   | "districts"
@@ -1119,6 +1120,7 @@ export default function BankDetailPage() {
         {(
           [
             ["overview", "Overview"],
+            ["quick", "Quick Actions"],
             ["atms", "ATMs"],
             ["districts", "Region/District"],
             ["customers", "Customers"],
@@ -1144,36 +1146,34 @@ export default function BankDetailPage() {
           </button>
         ))}
       </div>
-
-      {activeTab === "districts" && (
-        <div className="flex flex-wrap justify-end gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={openRegionDialog}
-            disabled={!bank.isActive}
-          >
-            <Plus />
-            Add Region
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => openDistrictDialog()}
-            disabled={!bank.isActive}
-          >
-            <Plus />
-            Add District
-          </Button>
-        </div>
-      )}
-
       <section
         id={`bank-panel-${activeTab}`}
         role="tabpanel"
         aria-labelledby={`bank-tab-${activeTab}`}
         className="space-y-5"
       >
+        {activeTab === "quick" && (
+          <div className="flex flex-wrap gap-3 rounded-xl border bg-card p-4">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={openRegionDialog}
+              disabled={!bank.isActive}
+            >
+              <Plus />
+              Add Region
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => openDistrictDialog()}
+              disabled={!bank.isActive}
+            >
+              <Plus />
+              Add District
+            </Button>
+          </div>
+        )}
         {activeTab === "overview" &&
           (atmsLoading ? (
             <div className="grid gap-4 sm:grid-cols-3">

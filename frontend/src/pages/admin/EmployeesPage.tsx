@@ -1,3 +1,4 @@
+import { Badge } from "@/components/ui/badge";
 import EmployeeAvatar from "@/features/employees/components/EmployeeAvatar";
 import { useEmployeePerformance } from "@/features/dashboard/hooks/useEmployeePerformance";
 import { useState } from "react";
@@ -29,13 +30,6 @@ function getEmployeeName(employee: Employee) {
       .filter(Boolean)
       .join(" ") || "Name unavailable"
   );
-}
-
-function getStatusClass(status: Employee["status"]) {
-  if (status === "active") return "bg-green-200 text-green-700 animate-pulse  ";
-  if (status === "inactive") return "bg-gray-100 text-gray-700";
-  if (status === "on_leave") return "bg-yellow-100 text-yellow-700";
-  return "bg-red-100 text-red-700";
 }
 
 function getStatusLabel(status: Employee["status"]) {
@@ -320,11 +314,7 @@ export default function EmployeesPage() {
                     <td className="px-4 py-3">{employee.department}</td>
                     <td className="px-4 py-3">{employee.employmentType}</td>
                     <td className="px-4 py-3">
-                      <span
-                        className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium  ${getStatusClass(employee.status)}`}
-                      >
-                        {getStatusLabel(employee.status)}
-                      </span>
+                      <Badge variant="outline">{getStatusLabel(employee.status)}</Badge>
                     </td>
                     <td className="px-4 py-3">
                       {employee.assignedAtmIds?.length ?? 0}
@@ -420,17 +410,32 @@ export default function EmployeesPage() {
       {leaders.length > 0 && (
         <section className="rounded-xl border bg-card p-5">
           <h2 className="font-semibold">Job Completion Leaderboard · This month</h2>
-          <ol className="mt-4 grid gap-3 md:grid-cols-2">
-            {leaders.map(({employee, result}, index) => (
-              <li key={employee._id}>
-                <Link to={`/admin/employees/${employee._id}`} className="flex items-center gap-3 rounded-lg bg-muted/50 p-3 hover:bg-muted">
-                  <span className="text-muted-foreground">#{index+1}</span>
-                  <EmployeeAvatar name={getEmployeeName(employee)} avatarUrl={employee.userId?.avatar?.url} />
-                  <span className="truncate">{getEmployeeName(employee)}</span>
-                  <strong className="ml-auto">{result.rate.toFixed(1)}%</strong>
-                </Link>
-              </li>
-            ))}
+          <ol className="mt-5 grid grid-cols-3 items-end gap-2">
+            {leaders.map(({ employee, result }, index) => {
+              const podium = index < 3;
+              const medal = [
+                "border-amber-400/50 bg-amber-400/10 pt-6 sm:col-start-2 sm:row-start-1",
+                "border-slate-400/50 bg-slate-400/10 pt-3 sm:col-start-1 sm:row-start-1",
+                "border-orange-500/40 bg-orange-500/10 pt-2",
+              ][index];
+              return (
+                <li key={employee._id} className={podium ? "min-w-0" : "col-span-3"}>
+                  <Link to={`/admin/employees/${employee._id}`}
+                    className={`flex items-center gap-2 rounded-xl border p-2 hover:bg-muted ${podium ? "flex-col text-center " + medal : "border-transparent"}`}>
+                    <strong className="text-xs">{index === 0 ? "♛ " : ""}#{index + 1}</strong>
+                    <EmployeeAvatar name={getEmployeeName(employee)} avatarUrl={employee.userId?.avatar?.url} />
+                    <div className="w-full min-w-0 flex-1 text-sm">
+                      <div className="truncate" title={getEmployeeName(employee)}>{getEmployeeName(employee)}</div>
+                      <span className="text-xs tabular-nums text-muted-foreground">{result.completedJobs}/{result.totalJobs}</span>
+                      {!podium && <div className="mt-1 h-1 rounded-full bg-muted">
+                        <div className="h-full rounded-full bg-emerald-500" style={{width: `${Math.min(result.rate,100)}%`}} />
+                      </div>}
+                    </div>
+                    <strong className="text-sm tabular-nums">{result.rate.toFixed(1)}%</strong>
+                  </Link>
+                </li>
+              );
+            })}
           </ol>
         </section>
       )}

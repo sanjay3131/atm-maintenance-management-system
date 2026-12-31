@@ -125,22 +125,45 @@ function DashboardMetric({
   );
 }
 
-function StatusMetric({
-  label,
-  value,
-  color,
-}: {
-  label: string;
-  value: number;
-  color: string;
+function StatusRing({ section, rows }: {
+  section: "jobs" | "complaints";
+  rows: [string, number, string][];
 }) {
+  const total = rows.reduce((sum, [, count]) => sum + count, 0);
+  let offset = 0;
+  const items = rows.map(([label, count, color]) => {
+    const start = offset;
+    offset += total ? count / total * 100 : 0;
+    return { label, count, color, start, length: offset - start,
+      to: `/admin/${section}?status=${label.toUpperCase().replaceAll(" ", "_")}` };
+  });
   return (
-    <div className="min-w-0 rounded-lg border bg-background/70 p-3">
-      <p className="text-sm text-muted-foreground">{label}</p>
-      <p className={`mt-1 text-2xl font-semibold tracking-tight ${color}`}>
-        {value.toLocaleString()}
-      </p>
-    </div>
+    <CardContent className="flex flex-wrap items-center justify-center gap-5 p-5">
+      <div className="relative grid size-36 shrink-0 place-items-center">
+        <svg className="absolute inset-0 size-full -rotate-90" viewBox="0 0 100 100" aria-label={section}>
+          <circle cx="50" cy="50" r="41" strokeWidth="12" fill="none" className="stroke-muted" />
+          {items.map(({label, count, color, start, length, to}) => count > 0 && (
+            <Link key={label} to={to} aria-label={`${label}: ${count}`} className="hover:opacity-75">
+              <circle cx="50" cy="50" r="41" pathLength="100" fill="none" stroke={color}
+                strokeWidth="12" strokeDasharray={`${length} 100`} strokeDashoffset={-start}>
+                <title>{label} · {count}</title>
+              </circle>
+            </Link>
+          ))}
+        </svg>
+        <div className="pointer-events-none text-center text-xs capitalize text-muted-foreground">
+          <strong className="block text-2xl text-foreground">{total}</strong>{section}
+        </div>
+      </div>
+      <div className="min-w-0 flex-[1_1_13rem]">
+        {items.map(({label, count, color, to}) => (
+          <Link key={label} to={to} className="flex items-center gap-2 rounded-lg px-2 py-2 text-sm hover:bg-muted">
+            <span className="size-2 rounded-full" style={{backgroundColor: color}} />{label}
+            <strong className="ml-auto tabular-nums">{count}</strong>
+          </Link>
+        ))}
+      </div>
+    </CardContent>
   );
 }
 
@@ -428,39 +451,19 @@ export default function AdminDashboardPage() {
             <CardHeader className="p-4 pb-0 sm:p-5 sm:pb-0">
               <CardTitle className="text-base">Job Status</CardTitle>
             </CardHeader>
-            <CardContent className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-3 sm:p-5">
-              <StatusMetric
-                label="Pending"
-                value={data.jobs.pending}
-                color="text-amber-700 dark:text-amber-300"
-              />
-              <StatusMetric
-                label="Assigned"
-                value={data.jobs.assigned}
-                color="text-sky-700 dark:text-sky-300"
-              />
-              <StatusMetric
-                label="In Progress"
-                value={data.jobs.inProgress}
-                color="text-blue-700 dark:text-blue-300"
-              />
-              <StatusMetric
-                label="Completed"
-                value={data.jobs.completed}
-                color="text-emerald-700 dark:text-emerald-300"
-              />
-              <StatusMetric label="Accepted" value={data.jobs.accepted ?? 0} color="text-foreground" />
-              <StatusMetric label="On hold" value={data.jobs.onHold ?? 0} color="text-foreground" />
-              <StatusMetric label="Verified" value={data.jobs.verified ?? 0} color="text-foreground" />
-              <StatusMetric label="Approved" value={data.jobs.approved ?? 0} color="text-foreground" />
-              <StatusMetric label="Closed" value={data.jobs.closed ?? 0} color="text-foreground" />
-              <StatusMetric label="Rejected" value={data.jobs.rejected ?? 0} color="text-foreground" />
-              <StatusMetric
-                label="Cancelled"
-                value={data.jobs.cancelled}
-                color="text-muted-foreground"
-              />
-            </CardContent>
+            <StatusRing section="jobs" rows={[
+              ["Pending", data.jobs.pending, "#d97706"],
+              ["Assigned", data.jobs.assigned, "#0284c7"],
+              ["In Progress", data.jobs.inProgress, "#7c3aed"],
+              ["Completed", data.jobs.completed, "#059669"],
+              ["Accepted", data.jobs.accepted ?? 0, "#0891b2"],
+              ["On hold", data.jobs.onHold ?? 0, "#ca8a04"],
+              ["Verified", data.jobs.verified ?? 0, "#0f766e"],
+              ["Approved", data.jobs.approved ?? 0, "#16a34a"],
+              ["Closed", data.jobs.closed ?? 0, "#475569"],
+              ["Rejected", data.jobs.rejected ?? 0, "#e11d48"],
+              ["Cancelled", data.jobs.cancelled, "#94a3b8"],
+            ]} />
           </Card>
         </motion.div>
 
@@ -474,28 +477,12 @@ export default function AdminDashboardPage() {
             <CardHeader className="p-4 pb-0 sm:p-5 sm:pb-0">
               <CardTitle className="text-base">Complaints</CardTitle>
             </CardHeader>
-            <CardContent className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-4 sm:p-5">
-              <StatusMetric
-                label="Open"
-                value={data.complaints.open}
-                color="text-rose-700 dark:text-rose-300"
-              />
-              <StatusMetric
-                label="Assigned"
-                value={data.complaints.assigned}
-                color="text-sky-700 dark:text-sky-300"
-              />
-              <StatusMetric
-                label="In Progress"
-                value={data.complaints.inProgress}
-                color="text-blue-700 dark:text-blue-300"
-              />
-              <StatusMetric
-                label="Resolved"
-                value={data.complaints.resolved}
-                color="text-emerald-700 dark:text-emerald-300"
-              />
-            </CardContent>
+            <StatusRing section="complaints" rows={[
+              ["Open", data.complaints.open, "#e11d48"],
+              ["Assigned", data.complaints.assigned, "#0284c7"],
+              ["In Progress", data.complaints.inProgress, "#7c3aed"],
+              ["Resolved", data.complaints.resolved, "#059669"],
+            ]} />
           </Card>
         </motion.div>
 

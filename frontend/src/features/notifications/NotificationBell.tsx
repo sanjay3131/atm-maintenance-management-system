@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { isAxiosError } from "axios";
 import { useQueryClient } from "@tanstack/react-query";
-import { Bell, Check, CheckCheck, KeyRound, LoaderCircle, X } from "lucide-react";
+import { Bell, Volume2, VolumeX, Check, CheckCheck, KeyRound, LoaderCircle, X } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "@/features/auth/auth-context";
 import { adminManagementKeys } from "@/features/admin-management/admin-management.hooks";
@@ -28,6 +28,66 @@ import {
 
 const INITIAL_VISIBLE_COUNT = 6;
 
+function destination(type: string, data: Record<string, unknown>, role?: string) {
+  const admin = role === "admin" || role === "superAdmin";
+  if (!admin && role !== "employee") return null;
+  const base = admin ? "/admin" : "/employee";
+  const detail = (route: string, id: unknown) =>
+    typeof id === "string" && /^[a-z0-9_-]+$/i.test(id) ? route + "/" + id : route;
+  const kind = type.toLowerCase();
+  if (kind.includes("location")) return admin
+    ? detail("/admin/location-requests", data.requestId ?? data.locationRequestId)
+    : "/employee/location-tasks";
+  if (admin && kind.includes("complaint")) return detail("/admin/complaints", data.complaintId);
+  if (data.jobId || kind.includes("job")) return detail(base + "/jobs", data.jobId);
+  if (data.amcId || kind.includes("amc")) return detail(admin ? "/admin/amc" : "/employee/amcs", data.amcId);
+  if (admin && data.complaintId) return detail("/admin/complaints", data.complaintId);
+  if (kind.includes("attendance")) return base + "/attendance";
+  if (kind.includes("recurring")) return admin
+    ? detail("/admin/recurring-maintenance", data.planId) : "/employee/jobs";
+  return null;
+}
+
+function useAlertSound() {
+  const [muted, setMuted] = useState(() => {
+    try { return localStorage.getItem("atm:mute") === "1"; } catch { return false; }
+  });
+  useEffect(() => {
+    if (muted || !window.AudioContext) return;
+    let audio: AudioContext | undefined;
+    const unlock = () => {
+      try {
+        audio ??= new AudioContext();
+        if (audio.state === "suspended") void audio.resume().catch(() => {});
+      } catch { /* Audio is optional. */ }
+    };
+    const play = () => {
+      if (audio?.state !== "running") return;
+      const tone = audio.createOscillator();
+      const gain = audio.createGain();
+      const t = audio.currentTime;
+      tone.frequency.value = 784;
+      gain.gain.setValueAtTime(0, t);
+      gain.gain.linearRampToValueAtTime(0.045, t + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.32);
+      tone.connect(gain).connect(audio.destination);
+      tone.start(t);
+      tone.stop(t + 0.33);
+    };
+    window.addEventListener("click", unlock);
+    window.addEventListener("atm:notification-arrived", play);
+    return () => {
+      window.removeEventListener("click", unlock);
+      window.removeEventListener("atm:notification-arrived", play);
+      void audio?.close().catch(() => {});
+    };
+  }, [muted]);
+  return { muted, toggle: () => {
+    try { localStorage.setItem("atm:mute", muted ? "0" : "1"); } catch { /* Session only. */ }
+    setMuted(!muted);
+  }};
+}
+
 export default function NotificationBell() {
   const { user } = useAuth();
   return <NotificationBellForUser key={user?._id ?? "anonymous"} userType={user?.userType} />;
@@ -44,6 +104,7 @@ function NotificationBellForUser({ userType }: { userType?: string }) {
     markAllAsRead,
     refreshNotifications,
   } = useNotifications();
+  const sound = useAlertSound();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const language = readSavedLanguagePreference();
@@ -190,9 +251,9 @@ function NotificationBellForUser({ userType }: { userType?: string }) {
           id="notification-panel"
           role="dialog"
           aria-labelledby="notification-panel-heading"
-          className="absolute right-0 top-full z-50 mt-2 flex max-h-[min(34rem,calc(100vh-6rem))] w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white text-slate-900 shadow-xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+          className="fixed right-4 top-14 z-50 sm:absolute sm:right-0 sm:top-full mt-2 flex max-h-[min(34rem,calc(100vh-6rem))] w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl motion-safe:animate-in motion-safe:slide-in-from-top-2 border border-slate-200 bg-white text-slate-900 shadow-xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
         >
-          <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-700">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-700">
             <div className="min-w-0">
               <h2
                 id="notification-panel-heading"
@@ -205,6 +266,11 @@ function NotificationBellForUser({ userType }: { userType?: string }) {
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-1">
+              <button type="button" onClick={sound.toggle} aria-pressed={!sound.muted}
+                aria-label={language === "ta" ? "அறிவிப்பு ஒலி" : "Notification sound"}
+                className="grid size-8 place-items-center rounded-full hover:bg-muted">
+                {sound.muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+              </button>
               {unreadCount > 0 && (
                 <button
                   type="button"
@@ -219,7 +285,7 @@ function NotificationBellForUser({ userType }: { userType?: string }) {
                 type="button"
                 aria-label={copy.close}
                 onClick={closePanel}
-                className="inline-flex size-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:hover:bg-slate-800"
+                className="relative z-10 inline-flex size-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:hover:bg-slate-800"
               >
                 <X className="size-4" aria-hidden="true" />
               </button>
@@ -296,9 +362,19 @@ function NotificationBellForUser({ userType }: { userType?: string }) {
                         : isResetRequest
                           ? copy.passwordResetFallback
                           : notification.message;
+                    const href = vehicleHref ?? destination(notification.type, notification.data ?? {}, userType);
+                    const openItem = () => {
+                      if (resetDetails?.href) {
+                        void handleViewPasswordResetRequest(notification, resetDetails);
+                        return;
+                      }
+                      if (!notification.isRead) void handleMarkRead(notification.id);
+                      closePanel();
+                      if (href) navigate(href);
+                    };
                     return <li
                       key={notification.id}
-                      className={`flex gap-3 px-4 py-3 ${
+                      className={`relative mx-1 my-1 flex gap-3 rounded-xl px-4 py-3 transition-colors hover:bg-muted focus-within:ring-2 ${
                         notification.isRead
                           ? "bg-white dark:bg-slate-900"
                           : "bg-blue-50/70 dark:bg-blue-950/20"
@@ -313,7 +389,7 @@ function NotificationBellForUser({ userType }: { userType?: string }) {
                       <span
                         className={`mt-1.5 size-2 shrink-0 rounded-full ${
                           notification.isRead
-                            ? "ring-1 ring-slate-300 dark:ring-slate-600"
+                            ? "bg-transparent"
                             : "bg-blue-600"
                         }`}
                       >
@@ -327,7 +403,10 @@ function NotificationBellForUser({ userType }: { userType?: string }) {
                       <div className="min-w-0 flex-1">
                         <div className="flex items-start justify-between gap-2">
                           <h3 className="wrap-break-word text-sm font-semibold">
-                            {notificationTitle}
+                            <button type="button" onClick={openItem}
+                              className="text-left after:absolute after:inset-0 after:rounded-xl">
+                              {notificationTitle}
+                            </button>
                           </h3>
                           {!notification.isRead && (
                             <button
@@ -337,7 +416,7 @@ function NotificationBellForUser({ userType }: { userType?: string }) {
                               onClick={() =>
                                 void handleMarkRead(notification.id)
                               }
-                              className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-blue-700 hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 disabled:opacity-50 dark:text-blue-300 dark:hover:bg-blue-900/50"
+                              className="relative z-10 inline-flex size-8 shrink-0 items-center justify-center rounded-md text-blue-700 hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 disabled:opacity-50 dark:text-blue-300 dark:hover:bg-blue-900/50"
                             >
                               {pendingId === notification.id ? (
                                 <LoaderCircle
@@ -392,8 +471,8 @@ function NotificationBellForUser({ userType }: { userType?: string }) {
                         {vehicleHref && (
                           <Link
                             to={vehicleHref}
-                            onClick={() => setIsOpen(false)}
-                            className="mt-2 inline-flex min-h-8 items-center text-sm font-semibold text-blue-700 underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:text-blue-300"
+                            onClick={() => { if (!notification.isRead) void handleMarkRead(notification.id); closePanel(); }}
+                            className="relative z-10 mt-2 inline-flex min-h-8 items-center text-sm font-semibold text-blue-700 underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:text-blue-300"
                           >
                             {copy.vehicleAction}
                           </Link>
@@ -408,7 +487,7 @@ function NotificationBellForUser({ userType }: { userType?: string }) {
                                 resetDetails,
                               )
                             }
-                            className="mt-2 inline-flex min-h-8 items-center gap-2 text-sm font-semibold text-blue-700 underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 disabled:opacity-50 dark:text-blue-300"
+                            className="relative z-10 mt-2 inline-flex min-h-8 items-center gap-2 text-sm font-semibold text-blue-700 underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 disabled:opacity-50 dark:text-blue-300"
                           >
                             {pendingId === notification.id && (
                               <LoaderCircle

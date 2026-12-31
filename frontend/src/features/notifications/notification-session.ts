@@ -168,13 +168,28 @@ export class NotificationSession {
 
   async markAsRead(id: string) {
     const before = this.snapshot.notifications.find((item) => item.id === id);
-    const updated = await this.options.markRead(id);
-    this.update({
-      notifications: mergeNotifications(this.snapshot.notifications, [updated]),
-      unreadCount: before && !before.isRead
-        ? Math.max(0, this.snapshot.unreadCount - 1)
-        : this.snapshot.unreadCount,
-    });
+    if (before?.isRead) return;
+    if (before) {
+      this.update({
+        notifications: mergeNotifications(this.snapshot.notifications, [{ ...before, isRead: true }]),
+        unreadCount: Math.max(0, this.snapshot.unreadCount - 1),
+      });
+    }
+    try {
+      const updated = await this.options.markRead(id);
+      if (!this.disposed) this.update({
+        notifications: mergeNotifications(this.snapshot.notifications, [updated]),
+      });
+    } catch (error) {
+      if (before && !this.disposed) {
+        this.update({
+          notifications: mergeNotifications(this.snapshot.notifications, [before]),
+          unreadCount: this.snapshot.unreadCount + 1,
+        });
+        void this.refresh();
+      }
+      throw error;
+    }
   }
 
   async markAllAsRead() {
@@ -237,6 +252,9 @@ export class NotificationSession {
     const exists = this.snapshot.notifications.some(
       (item) => item.id === notification.id,
     );
+    if (!exists && !notification.isRead && typeof window !== "undefined") {
+      window.dispatchEvent(new Event("atm:notification-arrived"));
+    }
     this.update({
       notifications: mergeNotifications(this.snapshot.notifications, [
         notification,
