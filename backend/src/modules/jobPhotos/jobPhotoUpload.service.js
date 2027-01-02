@@ -1,3 +1,8 @@
+import {
+  evidenceUploadOptions,
+  validateEvidenceAsset,
+  evidenceDeliveryUrl,
+} from "../../config/evidenceAsset.js";
 import { createHash, randomBytes } from "node:crypto";
 import mongoose from "mongoose";
 import ApiError from "../../utils/ApiError.js";
@@ -22,9 +27,32 @@ const RECONCILIATION_CONTENT_TYPES = new Set([
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MIME_SIGNATURES = [
-  { mimeType: "image/jpeg", format: "jpg", matches: (buffer) => buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff },
-  { mimeType: "image/png", format: "png", matches: (buffer) => buffer.length >= 8 && buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) },
-  { mimeType: "image/webp", format: "webp", matches: (buffer) => buffer.length >= 12 && buffer.toString("ascii", 0, 4) === "RIFF" && buffer.toString("ascii", 8, 12) === "WEBP" },
+  {
+    mimeType: "image/jpeg",
+    format: "jpg",
+    matches: (buffer) =>
+      buffer.length >= 3 &&
+      buffer[0] === 0xff &&
+      buffer[1] === 0xd8 &&
+      buffer[2] === 0xff,
+  },
+  {
+    mimeType: "image/png",
+    format: "png",
+    matches: (buffer) =>
+      buffer.length >= 8 &&
+      buffer
+        .subarray(0, 8)
+        .equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
+  },
+  {
+    mimeType: "image/webp",
+    format: "webp",
+    matches: (buffer) =>
+      buffer.length >= 12 &&
+      buffer.toString("ascii", 0, 4) === "RIFF" &&
+      buffer.toString("ascii", 8, 12) === "WEBP",
+  },
 ];
 
 const sameId = (left, right) => String(left) === String(right);
@@ -65,13 +93,21 @@ export const calculateSha256 = (buffer) =>
   createHash("sha256").update(buffer).digest("hex");
 
 export const validateUploadedFile = (file) => {
-  if (!file?.buffer || !Buffer.isBuffer(file.buffer) || file.buffer.length === 0) {
+  if (
+    !file?.buffer ||
+    !Buffer.isBuffer(file.buffer) ||
+    file.buffer.length === 0
+  ) {
     throw new ApiError(400, "The uploaded file is empty or invalid");
   }
   const detected = detectImageMime(file.buffer);
-  const declaredMime = file.mimetype === "image/jpg" ? "image/jpeg" : file.mimetype;
+  const declaredMime =
+    file.mimetype === "image/jpg" ? "image/jpeg" : file.mimetype;
   if (declaredMime !== detected.mimeType) {
-    throw new ApiError(400, "The declared file type does not match its contents");
+    throw new ApiError(
+      400,
+      "The declared file type does not match its contents",
+    );
   }
   return {
     ...detected,
@@ -193,13 +229,19 @@ export const reserveUploadIntent = async ({
     originalName,
   };
   if (!immutableMetadataMatches(intent, immutableMetadata)) {
-    throw new ApiError(409, "This clientPhotoId is already reserved for different photo data");
+    throw new ApiError(
+      409,
+      "This clientPhotoId is already reserved for different photo data",
+    );
   }
 
   const active = intent.leaseExpiresAt && intent.leaseExpiresAt > now;
   if (active) {
     if (!sameId(intent.currentOwnerUserId, ownerUserId)) {
-      throw new ApiError(409, "This photo upload is currently owned by another user");
+      throw new ApiError(
+        409,
+        "This photo upload is currently owned by another user",
+      );
     }
     return { intent, replay: true, tokenHash: intent.ownerTokenHash };
   }
@@ -250,7 +292,10 @@ export const reserveUploadIntent = async ({
     return readIntent(query);
   });
   if (!updated) {
-    throw new ApiError(409, "The upload reservation changed while it was being resumed");
+    throw new ApiError(
+      409,
+      "The upload reservation changed while it was being resumed",
+    );
   }
   return { intent: updated, replay: false, tokenHash };
 };
@@ -262,7 +307,10 @@ const isNotFound = (error) =>
 
 const resourceFor = async (publicId) => {
   try {
-    return await cloudinary.api.resource(publicId, { resource_type: "image" });
+    return await cloudinary.api.resource(publicId, {
+      resource_type: "image",
+      type: "authenticated",
+    });
   } catch (error) {
     if (isNotFound(error)) return null;
     throw error;
@@ -283,18 +331,30 @@ export const downloadAndVerify = async (
     RECONCILIATION_TIMEOUT_MS,
   );
   try {
-    const response = await fetch(resource.secure_url, {
-      signal: abortController.signal,
-    });
+    const response = await fetch(
+      evidenceDeliveryUrl(
+        validateEvidenceAsset(resource, resource.public_id),
+        "original",
+      ),
+      {
+        redirect: "error",
+        signal: abortController.signal,
+      },
+    );
     if (!response.ok) {
       throw new ApiError(502, "The Cloudinary asset could not be downloaded");
     }
     const contentType = response.headers?.get?.("content-type");
     if (
       contentType &&
-      !RECONCILIATION_CONTENT_TYPES.has(contentType.split(";")[0].trim().toLowerCase())
+      !RECONCILIATION_CONTENT_TYPES.has(
+        contentType.split(";")[0].trim().toLowerCase(),
+      )
     ) {
-      throw new ApiError(502, "The Cloudinary asset returned an unsupported type");
+      throw new ApiError(
+        502,
+        "The Cloudinary asset returned an unsupported type",
+      );
     }
     const declaredLength = Number(response.headers?.get?.("content-length"));
     if (
@@ -305,7 +365,10 @@ export const downloadAndVerify = async (
     }
 
     if (!response.body?.getReader) {
-      throw new ApiError(502, "The Cloudinary asset response is not streamable");
+      throw new ApiError(
+        502,
+        "The Cloudinary asset response is not streamable",
+      );
     }
     const reader = response.body.getReader();
     const chunks = [];
@@ -316,7 +379,10 @@ export const downloadAndVerify = async (
       totalBytes += value.byteLength;
       if (totalBytes > MAX_RECONCILIATION_BYTES) {
         await reader.cancel();
-        throw new ApiError(502, "The Cloudinary asset exceeds the allowed size");
+        throw new ApiError(
+          502,
+          "The Cloudinary asset exceeds the allowed size",
+        );
       }
       chunks.push(Buffer.from(value));
     }
@@ -356,10 +422,13 @@ export const downloadAndVerify = async (
 
 const uploadToCloudinary = (file, options) =>
   new Promise((resolve, reject) => {
-    const stream = cloudinary.uploader.upload_stream(options, (error, result) => {
-      if (error) reject(error);
-      else resolve(result);
-    });
+    const stream = cloudinary.uploader.upload_stream(
+      options,
+      (error, result) => {
+        if (error) reject(error);
+        else resolve(result);
+      },
+    );
     stream.end(file.buffer);
   });
 
@@ -443,10 +512,7 @@ export const claimAssetAttempt = async (
   const reclaimFilter =
     asset.state === "uploading"
       ? {
-          $or: [
-            { claimExpiresAt: { $lte: now } },
-            { claimExpiresAt: null },
-          ],
+          $or: [{ claimExpiresAt: { $lte: now } }, { claimExpiresAt: null }],
         }
       : {};
   if (intent) {
@@ -546,7 +612,10 @@ export const claimAssetAttempt = async (
   ) {
     throw uploadInProgressError();
   }
-  throw new ApiError(409, "The upload asset changed while it was being claimed");
+  throw new ApiError(
+    409,
+    "The upload asset changed while it was being claimed",
+  );
 };
 
 const assetClaimFilter = (claimContext, states, now = new Date()) => ({
@@ -707,15 +776,10 @@ export const createClaimCoordinator = (
   };
   const timer = setIntervalFn(() => {
     if (stopped || claimLost || renewalPromise) return;
-    renewalPromise = renew(
-      intent,
-      claimContext,
-      undefined,
-      {
-        isClaimLost: () => claimLost,
-        isStopped: () => stopped,
-      },
-    )
+    renewalPromise = renew(intent, claimContext, undefined, {
+      isClaimLost: () => claimLost,
+      isStopped: () => stopped,
+    })
       .catch(() => {
         claimLost = true;
       })
@@ -808,7 +872,11 @@ export const markAssetReconciliationRequired = async (
   });
 };
 
-export const releaseAssetClaim = async (intent, claimContext, controls = {}) => {
+export const releaseAssetClaim = async (
+  intent,
+  claimContext,
+  controls = {},
+) => {
   await runFencedAssetMutation({
     intent,
     claimContext,
@@ -890,29 +958,33 @@ export const uploadOrReconcileAsset = async ({
     ownerVersion: intent.ownerVersion,
   });
   if (!asset) {
-    asset = await upsertAsset({
-      intentId: intent._id,
-      jobId: intent.jobId,
-      clientPhotoId: intent.clientPhotoId,
-      photoType: intent.photoType,
-      ownerVersion: intent.ownerVersion,
-      publicId,
-      expectedSha256: metadata.contentSha256,
-      state: "unknown",
-      resourceType: "image",
-    }, intent, transactionRunner);
+    asset = await upsertAsset(
+      {
+        intentId: intent._id,
+        jobId: intent.jobId,
+        clientPhotoId: intent.clientPhotoId,
+        photoType: intent.photoType,
+        ownerVersion: intent.ownerVersion,
+        publicId,
+        expectedSha256: metadata.contentSha256,
+        state: "unknown",
+        resourceType: "image",
+      },
+      intent,
+      transactionRunner,
+    );
   }
-  const claimedAsset = await claimAssetAttempt(
-    asset,
-    new Date(),
-    intent,
-    { transactionRunner },
-  );
+  const claimedAsset = await claimAssetAttempt(asset, new Date(), intent, {
+    transactionRunner,
+  });
   if (["uploaded", "verified", "adopted"].includes(claimedAsset?.state)) {
     return claimedAsset;
   }
   if (!claimedAsset?.claimContext) {
-    throw new ApiError(409, "The upload asset is being processed by another request");
+    throw new ApiError(
+      409,
+      "The upload asset is being processed by another request",
+    );
   }
   const claimContext = claimedAsset.claimContext;
   asset = claimedAsset;
@@ -968,16 +1040,16 @@ export const uploadOrReconcileAsset = async ({
         }),
         ...coordinatorControls,
       });
-      throw new ApiError(409, "The existing Cloudinary asset does not match this upload");
+      throw new ApiError(
+        409,
+        "The existing Cloudinary asset does not match this upload",
+      );
     }
 
     if (!verification) {
       await coordinator.beforeProviderOperation();
       const result = await uploadToCloudinary(file, {
-        public_id: publicId,
-        overwrite: false,
-        resource_type: "image",
-        format: metadata.format,
+        ...evidenceUploadOptions(publicId, metadata.format),
         tags: [`job_${intent.jobId}`, intent.photoType],
       }).catch(async (error) => {
         if (!error?.http_code || error.http_code !== 409) throw error;
@@ -998,7 +1070,10 @@ export const uploadOrReconcileAsset = async ({
             })()
           : null;
         if (!verification || verification.mismatch) {
-          throw new ApiError(409, "The existing Cloudinary asset could not be verified");
+          throw new ApiError(
+            409,
+            "The existing Cloudinary asset could not be verified",
+          );
         }
         return null;
       });
@@ -1007,13 +1082,16 @@ export const uploadOrReconcileAsset = async ({
         resource = result;
         await coordinator.beforeProviderOperation();
         verification = await downloadAndVerify(
-          { secure_url: result.secure_url },
+          result,
           intent.contentSha256,
           intent.verifiedMimeType,
         );
         await coordinator.afterProviderOperation();
         if (!verification || verification.mismatch) {
-          throw new ApiError(502, "The uploaded Cloudinary asset could not be verified");
+          throw new ApiError(
+            502,
+            "The uploaded Cloudinary asset could not be verified",
+          );
         }
       }
     }
@@ -1024,27 +1102,35 @@ export const uploadOrReconcileAsset = async ({
         await markAssetReconciliationRequired(
           intent,
           claimContext,
-          error.statusCode === 504 ? "provider_timeout" : "verification_required",
+          error.statusCode === 504
+            ? "provider_timeout"
+            : "verification_required",
           coordinatorControls,
         );
       } catch {
         // A lost claim is intentionally left for the next authorized reconciliation.
       }
     }
-    const stopError = await coordinator.stop().catch((stopFailure) => stopFailure);
+    const stopError = await coordinator
+      .stop()
+      .catch((stopFailure) => stopFailure);
     if (stopError?.claimLost) throw stopError;
     throw error;
   }
 
+  const trusted = validateEvidenceAsset(resource, publicId);
   const updated = await markAssetVerified(
     intent,
     claimContext,
     verification,
     {
       publicId,
-      assetId: resource?.asset_id || resource?.assetId || null,
-      format: resource?.format || metadata.format,
-      secureUrl: resource?.secure_url || resource?.secureUrl || null,
+      assetId: trusted.assetId,
+      assetVersion: trusted.assetVersion,
+      storageProvider: trusted.storageProvider,
+      deliveryType: trusted.deliveryType,
+      format: trusted.format,
+      secureUrl: trusted.url,
       uploadedAt: asset.uploadedAt,
     },
     coordinatorControls,
@@ -1136,7 +1222,9 @@ const readFinalizedUploadResult = async (intent, session) => {
   const job = await withSession(Job.findById(intent.jobId), session);
   if (!job) throw new ApiError(404, "Job not found");
   const photoIds =
-    intent.photoType === "before" ? job.beforePhotos || [] : job.afterPhotos || [];
+    intent.photoType === "before"
+      ? job.beforePhotos || []
+      : job.afterPhotos || [];
   if (!photoIds.some((photoId) => sameId(photoId, jobPhoto._id))) {
     throw new ApiError(409, "The finalized JobPhoto is not linked to the Job");
   }
@@ -1211,7 +1299,8 @@ const finalizationRevisionFilter = (jobId, revision) => ({
 });
 
 const validJobPhotoCount = async (job, photoType, session) => {
-  const typeIds = photoType === "before" ? job.beforePhotos || [] : job.afterPhotos || [];
+  const typeIds =
+    photoType === "before" ? job.beforePhotos || [] : job.afterPhotos || [];
   const allIds = [...(job.beforePhotos || []), ...(job.afterPhotos || [])];
   const [typeCount, totalCount] = await Promise.all([
     withSession(
@@ -1237,13 +1326,12 @@ const validJobPhotoCount = async (job, photoType, session) => {
   return { typeCount, totalCount };
 };
 
-const createFinalizationPhoto = async ({
-  intent,
-  asset,
-  job,
-  session,
-}) => {
-  if (!asset.secureUrl) {
+const createFinalizationPhoto = async ({ intent, asset, job, session }) => {
+  if (
+    !asset.secureUrl ||
+    !asset.assetVersion ||
+    asset.deliveryType !== "authenticated"
+  ) {
     throw new ApiError(409, "The verified upload asset has no secure URL");
   }
   const records = await JobPhoto.create(
@@ -1254,6 +1342,12 @@ const createFinalizationPhoto = async ({
         uploadIntentId: intent._id,
         photoType: intent.photoType,
         publicId: asset.publicId,
+        storageProvider: asset.storageProvider,
+        deliveryType: asset.deliveryType,
+        resourceType: asset.resourceType,
+        assetId: asset.assetId,
+        assetVersion: asset.assetVersion,
+        format: asset.format,
         url: asset.secureUrl,
         originalName: intent.originalName,
         size: intent.byteSize,
@@ -1276,10 +1370,7 @@ const finalizeUploadTransaction = async ({
 }) =>
   transactionRunner(async (session) => {
     const intent = await readIntent(
-      withSession(
-        JobPhotoUploadIntent.findById(uploadIntentId),
-        session,
-      ),
+      withSession(JobPhotoUploadIntent.findById(uploadIntentId), session),
     );
     if (!intent || !sameId(intent.jobId, jobId)) {
       throw new ApiError(404, "Upload intent not found");
@@ -1287,7 +1378,10 @@ const finalizeUploadTransaction = async ({
     const job = await withSession(Job.findById(jobId), session);
     if (!job || job.isDeleted) throw new ApiError(404, "Job not found");
     if (!authorizedForFinalization(job, intent, userId, userType)) {
-      throw new ApiError(403, "You are not authorized to finalize this Job photo");
+      throw new ApiError(
+        403,
+        "You are not authorized to finalize this Job photo",
+      );
     }
     if (intent.state === "finalized") {
       return readFinalizedUploadResult(intent, session);
@@ -1296,7 +1390,10 @@ const finalizeUploadTransaction = async ({
       throw new ApiError(409, "The upload is not ready for finalization");
     }
     if (!isValidDate(intent.uploadedAt)) {
-      throw new ApiError(409, "The uploaded intent has no valid uploadedAt timestamp");
+      throw new ApiError(
+        409,
+        "The uploaded intent has no valid uploadedAt timestamp",
+      );
     }
 
     assertFinalizationStatus(job, intent);
@@ -1327,7 +1424,10 @@ const finalizeUploadTransaction = async ({
           ownerVersion: intent.ownerVersion,
         })
     ) {
-      throw new ApiError(409, "The upload asset does not match the upload intent");
+      throw new ApiError(
+        409,
+        "The upload asset does not match the upload intent",
+      );
     }
     if (asset.state !== "verified" && asset.state !== "adopted") {
       throw new ApiError(409, "The upload asset is not verified");
@@ -1341,9 +1441,13 @@ const finalizeUploadTransaction = async ({
       session,
     );
     if (jobPhoto && !sameId(jobPhoto.publicId, asset.publicId)) {
-      throw new ApiError(409, "A conflicting JobPhoto exists for this upload intent");
+      throw new ApiError(
+        409,
+        "A conflicting JobPhoto exists for this upload intent",
+      );
     }
-    const arrayField = intent.photoType === "before" ? "beforePhotos" : "afterPhotos";
+    const arrayField =
+      intent.photoType === "before" ? "beforePhotos" : "afterPhotos";
     const alreadyLinked = (job[arrayField] || []).some((photoId) =>
       sameId(photoId, jobPhoto?._id),
     );
@@ -1357,7 +1461,12 @@ const finalizeUploadTransaction = async ({
         throw new ApiError(409, "The Job photo limit has been reached");
       }
       if (!jobPhoto) {
-        jobPhoto = await createFinalizationPhoto({ intent, asset, job, session });
+        jobPhoto = await createFinalizationPhoto({
+          intent,
+          asset,
+          job,
+          session,
+        });
       }
     }
 
@@ -1366,7 +1475,10 @@ const finalizeUploadTransaction = async ({
       (!asset.adoptedJobPhotoId ||
         !sameId(asset.adoptedJobPhotoId, jobPhoto._id))
     ) {
-      throw new ApiError(409, "The upload asset is already adopted by another JobPhoto");
+      throw new ApiError(
+        409,
+        "The upload asset is already adopted by another JobPhoto",
+      );
     }
     if (asset.state === "verified") {
       const adopted = await withSession(
@@ -1453,8 +1565,7 @@ const finalizeUploadTransaction = async ({
   });
 
 const hasErrorLabel = (error, label) =>
-  (typeof error?.hasErrorLabel === "function" &&
-    error.hasErrorLabel(label)) ||
+  (typeof error?.hasErrorLabel === "function" && error.hasErrorLabel(label)) ||
   error?.errorLabels?.includes?.(label) === true;
 
 export const finalizeUploadIntent = async ({
@@ -1520,11 +1631,7 @@ export const getFinalizedUploadResult = async (intent) =>
   readFinalizedUploadResult(intent);
 
 export const assertLiveIntentLease = async (intent) => {
-  return getCurrentLiveIntent(intent, [
-    "reserved",
-    "uploading",
-    "failed",
-  ]);
+  return getCurrentLiveIntent(intent, ["reserved", "uploading", "failed"]);
 };
 
 export const setIntentState = async (intent, state) => {

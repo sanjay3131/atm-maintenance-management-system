@@ -59,20 +59,6 @@ export const parseCustomerReportFilters = (query) => {
   return { dateFilter, jobStatus, fromDate, toDate };
 };
 
-export const buildCustomerJobReportQuery = (customerId, filters) => ({
-  customerId,
-  isDeleted: false,
-  status: filters.jobStatus || { $in: CUSTOMER_REPORT_JOB_STATUSES },
-  ...filters.dateFilter,
-});
-
-export const buildCustomerAMCReportQuery = (customerId, filters) => ({
-  customerId,
-  isDeleted: false,
-  status: "COMPLETED",
-  ...filters.dateFilter,
-});
-
 const escapeSpreadsheetText = (value) => {
   if (value === null || value === undefined) return "";
   const text = String(value);
@@ -143,40 +129,36 @@ const createReportWorkbook = ({ title, worksheetName, filters, columns, rows }) 
 
 export const createCustomerJobWorkbook = (jobs, filters) =>
   createReportWorkbook({
-    title: "Customer Job History",
-    worksheetName: "Job History",
+    title: "Customer Service History",
+    worksheetName: "Service History",
     filters,
     columns: [
       { header: "Job reference", key: "jobReference", width: 24 },
       { header: "Title", key: "title", width: 36 },
       { header: "Work type", key: "workType", width: 20 },
       { header: "AC sub-type", key: "acSubType", width: 20 },
-      { header: "Priority", key: "priority", width: 14 },
       { header: "Status", key: "status", width: 16 },
       { header: "Created", key: "createdAt", width: 16, type: "date" },
       { header: "Completed", key: "completedAt", width: 16, type: "date" },
-      { header: "Closed", key: "closedAt", width: 16, type: "date" },
     ],
     rows: jobs.map((job) => ({
       jobReference: job.jobNumber || job.jobId,
       title: job.title,
       workType: JOB_WORK_TYPE_LABELS[job.workType] ?? job.workType,
       acSubType: AC_SUB_TYPE_LABELS[job.acSubType] ?? job.acSubType,
-      priority: job.priority,
       status: job.status,
       createdAt: job.createdAt,
       completedAt: job.completedAt,
-      closedAt: job.closedAt,
     })),
   });
 
 export const createCustomerAMCWorkbook = (amcs, filters) =>
   createReportWorkbook({
-    title: "Customer Completed AMC Report",
-    worksheetName: "Completed AMC",
+    title: "Customer Completed Audit Report",
+    worksheetName: "Completed Audit",
     filters,
     columns: [
-      { header: "AMC reference", key: "amcId", width: 24 },
+      { header: "Audit reference", key: "amcId", width: 24 },
       { header: "Month", key: "month", width: 14 },
       { header: "Year", key: "year", width: 12 },
       { header: "Status", key: "status", width: 16 },

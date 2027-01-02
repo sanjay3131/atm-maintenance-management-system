@@ -60,6 +60,7 @@ const withPhotoState = async (
     [mongoose, "startSession", mongoose.startSession],
     [AMCPhoto, "findById", AMCPhoto.findById],
     [AMCPhoto, "findOneAndUpdate", AMCPhoto.findOneAndUpdate],
+    [AMCPhoto, "updateOne", AMCPhoto.updateOne],
     [AMC, "findById", AMC.findById],
     [AMC, "findOneAndUpdate", AMC.findOneAndUpdate],
     [cloudinary.uploader, "destroy", cloudinary.uploader.destroy],
@@ -76,6 +77,7 @@ const withPhotoState = async (
       };
       const previousPhoto = {
         isExpired: photo.isExpired,
+        storageDeletionPending: photo.storageDeletionPending,
         expiredAt: photo.expiredAt,
         url: photo.url,
         thumbnailUrl: photo.thumbnailUrl,
@@ -118,6 +120,10 @@ const withPhotoState = async (
     }
     Object.assign(photo, update.$set);
     return photo;
+  };
+  AMCPhoto.updateOne = async (_filter, update) => {
+    Object.assign(photo, update.$set);
+    return { matchedCount: 1 };
   };
 
   try {

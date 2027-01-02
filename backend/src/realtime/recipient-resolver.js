@@ -1,5 +1,3 @@
-import Customer from "../modules/customers/customer.model.js";
-import { isCustomerVisibleJob } from "../modules/customers/customerAccess.js";
 import ATM from "../modules/atms/atm.model.js";
 import Job from "../modules/jobs/jobs.model.js";
 import Employee from "../modules/employees/employee.model.js";
@@ -15,9 +13,9 @@ const activeUserIds = async (ids) => {
     _id: { $in: candidates },
     status: "active",
   })
-    .select("_id")
+    .select("_id userType")
     .lean();
-  return users.map((user) => asId(user._id));
+  return users.filter((user) => user.userType !== "customer").map((user) => asId(user._id));
 };
 
 const activeAdminIds = async () => {
@@ -136,25 +134,12 @@ const employeeRelationshipUserIds = async (employeeIds) => {
   ]);
 };
 
-const customerUserId = async (customerId) => {
-  if (!customerId) return null;
-  const customer = await Customer.findOne({
-    _id: customerId,
-    isActive: true,
-    isDeleted: false,
-  })
-    .select("userId")
-    .lean();
-  return customer?.userId ?? null;
-};
-
 export const resolveJobRecipients = async (
   job,
   { previousEmployeeId } = {},
 ) => {
-  const [relationshipIds, customerId, adminIds] = await Promise.all([
+  const [relationshipIds, adminIds] = await Promise.all([
     employeeRelationshipUserIds([job.assignedEmployeeId, previousEmployeeId]),
-    isCustomerVisibleJob(job) ? customerUserId(job.customerId) : null,
     activeAdminIds(),
   ]);
 
@@ -165,7 +150,6 @@ export const resolveJobRecipients = async (
     job.assignedEmployeeId,
     previousEmployeeId,
     ...relationshipIds,
-    customerId,
   ]);
 };
 

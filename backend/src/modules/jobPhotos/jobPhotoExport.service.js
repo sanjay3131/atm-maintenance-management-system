@@ -1,3 +1,7 @@
+import {
+  authenticatedEvidence,
+  evidenceDeliveryUrl,
+} from "../../config/evidenceAsset.js";
 import AdmZip from "adm-zip";
 import PDFDocument from "pdfkit";
 import ApiError from "../../utils/ApiError.js";
@@ -21,9 +25,7 @@ const getImageFormat = (buffer) => {
   ) {
     return "jpg";
   }
-  if (
-    buffer.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))
-  ) {
+  if (buffer.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))) {
     return "png";
   }
   if (
@@ -52,7 +54,10 @@ const getCloudinaryPhotoURL = (rawURL, convertToJpeg) => {
     url.password ||
     !url.pathname.includes("/image/upload/")
   ) {
-    throw new ApiError(502, "Photo evidence uses an unsupported storage address");
+    throw new ApiError(
+      502,
+      "Photo evidence uses an unsupported storage address",
+    );
   }
 
   if (convertToJpeg) {
@@ -95,11 +100,14 @@ const readPhotoResponse = async (response) => {
 
 const fetchJobPhoto = async (photo, index, total, convertToJpeg = false) => {
   try {
-    const url = getCloudinaryPhotoURL(photo.url, convertToJpeg);
+    const url = authenticatedEvidence(photo)
+      ? evidenceDeliveryUrl(photo, convertToJpeg ? "report" : "original")
+      : getCloudinaryPhotoURL(photo.url, convertToJpeg);
     const response = await fetch(url, {
       redirect: "error",
       signal: AbortSignal.timeout(PHOTO_FETCH_TIMEOUT_MS),
     });
+    if ([404, 410].includes(response.status)) return null;
     if (!response.ok) throw new Error("Photo storage returned an error");
 
     const buffer = await readPhotoResponse(response);
@@ -131,10 +139,10 @@ const getJobPhotos = async (job) => {
     jobId: job._id,
     isExpired: false,
     photoType: { $in: ["before", "after"] },
-  }).select("_id photoType url");
-  const photosById = new Map(
-    photos.map((photo) => [String(photo._id), photo]),
+  }).select(
+    "_id photoType url publicId storageProvider deliveryType resourceType assetId assetVersion format",
   );
+  const photosById = new Map(photos.map((photo) => [String(photo._id), photo]));
   const orderActivePhotos = (ids, photoType) =>
     ids
       .map((id) => photosById.get(String(id)))
@@ -156,11 +164,13 @@ export const generateJobPhotoZip = async (job) => {
   ]) {
     const typedPhotos = photos[photoType];
     for (let index = 0; index < typedPhotos.length; index += 1) {
-      const { buffer, format } = await fetchJobPhoto(
+      const result = await fetchJobPhoto(
         typedPhotos[index],
         index,
         typedPhotos.length,
       );
+      if (!result) continue;
+      const { buffer, format } = result;
       zip.addFile(`${label}_${index + 1}.${format}`, buffer);
     }
   }
@@ -174,16 +184,16 @@ export const generateJobPhotoZip = async (job) => {
 export const generateJobPhotoPdf = async (job) => {
   const photos = await getJobPhotos(job);
   const photoCount = Math.max(photos.before.length, photos.after.length);
-  const beforeBuffers = await Promise.all(
-    photos.before.map((photo, index) =>
-      fetchJobPhoto(photo, index, photos.before.length, true),
-    ),
-  );
-  const afterBuffers = await Promise.all(
-    photos.after.map((photo, index) =>
-      fetchJobPhoto(photo, index, photos.after.length, true),
-    ),
-  );
+  const beforeBuffers = [];
+  for (const [index, photo] of photos.before.entries())
+    beforeBuffers.push(
+      await fetchJobPhoto(photo, index, photos.before.length, true),
+    );
+  const afterBuffers = [];
+  for (const [index, photo] of photos.after.entries())
+    afterBuffers.push(
+      await fetchJobPhoto(photo, index, photos.after.length, true),
+    );
   const jobDisplayId = String(job.jobId || job._id);
   const doc = new PDFDocument({
     size: "A4",

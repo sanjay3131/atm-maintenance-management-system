@@ -20,6 +20,7 @@ import {
   getCustomerPortalProfile,
   getCustomerPortalATMs,
   getCustomerPortalATMById,
+  getCustomerPortalCleaning,
   getCustomerPortalAMCs,
 } from "./customer.controller.js";
 import {
@@ -69,6 +70,13 @@ router.get(
   verifyAccessToken,
   authorizeRoles("customer"),
   getCustomerPortalATMById,
+);
+
+router.get(
+  "/portal/cleaning",
+  verifyAccessToken,
+  authorizeRoles("customer"),
+  getCustomerPortalCleaning,
 );
 
 router.get(

@@ -1,3 +1,4 @@
+import { internalPhotoView } from "../../config/internalEvidence.js";
 import mongoose from "mongoose";
 import ApiError from "../../utils/ApiError.js";
 import Job from "../jobs/jobs.model.js";
@@ -97,16 +98,10 @@ const getHistoryPipeline = ({ planId, fromDate, toDate, page, limit }) => {
                         { $eq: ["$_id", "$$jobId"] },
                         { $eq: ["$isDeleted", false] },
                         {
-                          $eq: [
-                            "$recurringMaintenance.source",
-                            "RECURRING",
-                          ],
+                          $eq: ["$recurringMaintenance.source", "RECURRING"],
                         },
                         {
-                          $eq: [
-                            "$recurringMaintenance.planId",
-                            "$$planId",
-                          ],
+                          $eq: ["$recurringMaintenance.planId", "$$planId"],
                         },
                       ],
                     },
@@ -243,7 +238,9 @@ const loadRelatedData = async (entries) => {
       : [],
     photoIds.length
       ? JobPhoto.find({ _id: { $in: photoIds } })
-          .select("_id photoType url thumbnailUrl uploadedAt isExpired")
+          .select(
+            "_id photoType url thumbnailUrl uploadedAt isExpired publicId storageProvider deliveryType resourceType assetId assetVersion format",
+          )
           .lean()
       : [],
   ]);
@@ -282,8 +279,12 @@ const loadRelatedData = async (entries) => {
     return {
       id: String(photo._id),
       photoType: photo.photoType,
-      url: photo.isExpired ? null : photo.url ?? null,
-      thumbnailUrl: photo.isExpired ? null : photo.thumbnailUrl ?? null,
+      url: photo.isExpired
+        ? null
+        : (internalPhotoView(photo, "service").url ?? null),
+      thumbnailUrl: photo.isExpired
+        ? null
+        : (internalPhotoView(photo, "service").thumbnailUrl ?? null),
       uploadedAt: photo.uploadedAt
         ? new Date(photo.uploadedAt).toISOString()
         : null,
@@ -301,9 +302,7 @@ const loadRelatedData = async (entries) => {
 
 const toSubmission = (submission, related) => ({
   actualCleanerType: submission.actualCleanerType,
-  actualCleanerEmployee: related.toEmployee(
-    submission.actualCleanerEmployeeId,
-  ),
+  actualCleanerEmployee: related.toEmployee(submission.actualCleanerEmployeeId),
   outsourcedCleanerName: submission.outsourcedCleanerName ?? null,
   actualCleaningDate: submission.cleaningDate,
   reportingMethod: submission.reportingMethod,
@@ -347,8 +346,8 @@ const toHistoryEntry = (entry, related) => {
           remarks: record.remarks ?? "",
           evidencePhotos: related.toPhotos(record.evidencePhotoIds),
           validityStatus: record.validityStatus,
-          submissionHistory: (record.submissionHistory ?? []).map((submission) =>
-            toSubmission(submission, related),
+          submissionHistory: (record.submissionHistory ?? []).map(
+            (submission) => toSubmission(submission, related),
           ),
           correctionHistory: (record.correctionHistory ?? []).map(
             (correction) => ({
@@ -471,11 +470,15 @@ export const getRecurringCleaningPlanHistory = async ({
   if (!plan) throw new ApiError(404, "Recurring maintenance plan not found");
 
   const [historyResult, activeMonitoring, inactiveLatest] = await Promise.all([
-    Job.aggregate(getHistoryPipeline({ planId, fromDate, toDate, page, limit })),
+    Job.aggregate(
+      getHistoryPipeline({ planId, fromDate, toDate, page, limit }),
+    ),
     plan.isActive
       ? getCleaningMonitoringRecordForPlan(plan, now)
       : Promise.resolve(null),
-    plan.isActive ? Promise.resolve(null) : getInactivePlanLatestCleaning(planId, now),
+    plan.isActive
+      ? Promise.resolve(null)
+      : getInactivePlanLatestCleaning(planId, now),
   ]);
 
   let latestCleaningDate;

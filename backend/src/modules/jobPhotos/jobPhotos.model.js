@@ -40,6 +40,12 @@ const jobPhotoSchema = new mongoose.Schema(
       required: true,
     },
     // Cloudinary fields
+    storageProvider: { type: String, enum: ["cloudinary"] },
+    deliveryType: { type: String, enum: ["authenticated"] },
+    resourceType: { type: String, enum: ["image"] },
+    assetId: String,
+    assetVersion: Number,
+    format: String,
     publicId: {
       type: String,
       required: true,
@@ -74,6 +80,7 @@ const jobPhotoSchema = new mongoose.Schema(
       index: true, // Index for FIFO cleanup queries
     },
     // Auto-delete flag (set by cron when photo expires)
+    retentionExpired: Boolean,
     isExpired: {
       type: Boolean,
       default: false,
@@ -97,7 +104,10 @@ jobPhotoSchema.pre("validate", function validateTargetReferences() {
   const hasATM = Boolean(this.atmId);
   const hasBranch = Boolean(this.branchId);
   if (hasATM === hasBranch) {
-    this.invalidate("targetType", "Exactly one ATM or Branch target is required");
+    this.invalidate(
+      "targetType",
+      "Exactly one ATM or Branch target is required",
+    );
   } else if (
     (this.targetType === "ATM" && !hasATM) ||
     (this.targetType === "BRANCH" && !hasBranch)

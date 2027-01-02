@@ -45,6 +45,13 @@ const amcPhotoSchema = new mongoose.Schema(
         return !isExpiredPhoto.call(this);
       },
     },
+    storageProvider: { type: String, enum: ["cloudinary"] },
+    deliveryType: { type: String, enum: ["authenticated"] },
+    resourceType: { type: String, enum: ["image"] },
+    assetId: String,
+    assetVersion: Number,
+    format: String,
+    storageDeletionPending: { type: Boolean, default: false },
     publicId: {
       type: String,
       required: true,

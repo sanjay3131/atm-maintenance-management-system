@@ -142,7 +142,11 @@ const atmLocationRequestSchema = new mongoose.Schema(
       default: null,
     },
   },
-  { timestamps: true },
+  {
+    timestamps: true,
+    // Location workflow indexes use reviewed migration/setup steps.
+    autoIndex: false,
+  },
 );
 
 atmLocationRequestSchema.pre("validate", function () {

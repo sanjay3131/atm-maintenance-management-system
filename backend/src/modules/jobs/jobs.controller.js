@@ -2,14 +2,8 @@ import mongoose from "mongoose";
 import asyncHandler from "../../utils/asyncHandler.js";
 import ApiResponse from "../../utils/ApiResponse.js";
 import ApiError from "../../utils/ApiError.js";
-import {
-  CUSTOMER_VISIBLE_JOB_STATUSES,
-  getActiveCustomerForUser,
-  isCustomerVisibleJob,
-  sameCustomerId,
-  toCustomerSafeHistory,
-  toCustomerSafeJob,
-} from "../customers/customerAccess.js";
+import { read as readPublication } from "../customerPublications/customerReads.js";
+import { sameCustomerId } from "../customers/customerAccess.js";
 import Employee from "../employees/employee.model.js";
 import Job from "./jobs.model.js";
 import { LEGACY_JOB_WORK_TYPES } from "./jobWorkTypes.js";
@@ -1438,6 +1432,7 @@ export const reassignJob = asyncHandler(async (req, res) => {
 // 10. GET ALL JOBS (filtered, paginated)
 // ============================================
 export const getAllJobs = asyncHandler(async (req, res) => {
+  if (req.user.userType === "customer") return readPublication(req,res,"service","list");
   const {
     status,
     priority,
@@ -1459,21 +1454,6 @@ export const getAllJobs = asyncHandler(async (req, res) => {
     search,
   } = req.validatedQuery ?? req.query;
   const isAdmin = ["admin", "superAdmin"].includes(req.user.userType);
-  const isCustomer = req.user.userType === "customer";
-  const customer = isCustomer
-    ? await getActiveCustomerForUser(req.user)
-    : null;
-  if (isCustomer && (targetType === "BRANCH" || branchId)) {
-    throw new ApiError(403, "Branch Jobs are not available to customers");
-  }
-  if (
-    isCustomer &&
-    status !== undefined &&
-    !CUSTOMER_VISIBLE_JOB_STATUSES.includes(status)
-  ) {
-    throw new ApiError(400, "Invalid customer-visible job status");
-  }
-
   if (bankId && !isAdmin) {
     throw new ApiError(403, "Only admins can filter jobs by bank");
   }
@@ -1563,13 +1543,6 @@ export const getAllJobs = asyncHandler(async (req, res) => {
     });
   } else if (targetType === "BRANCH") {
     targetConditions.push({ targetType: "BRANCH" });
-  } else if (isCustomer) {
-    targetConditions.push({
-      $or: [
-        { targetType: "ATM" },
-        { targetType: { $exists: false }, atmId: { $exists: true } },
-      ],
-    });
   }
   if (targetConditions.length > 0) {
     query.$and = targetConditions;
@@ -1593,11 +1566,6 @@ export const getAllJobs = asyncHandler(async (req, res) => {
       { title: { $regex: escapeRegex(search), $options: "i" } },
       { atmId: { $in: matchingATMIds } },
     ];
-  }
-
-  if (isCustomer) {
-    query.customerId = customer._id;
-    query.status = status || { $in: CUSTOMER_VISIBLE_JOB_STATUSES };
   }
 
   const skip = (parseInt(page) - 1) * parseInt(limit);
@@ -1643,9 +1611,7 @@ export const getAllJobs = asyncHandler(async (req, res) => {
     new ApiResponse(
       200,
       {
-        jobs: isCustomer
-          ? jobs.map((job) => withEffectiveTargetType(toCustomerSafeJob(job)))
-          : jobs.map(withEffectiveTargetType),
+        jobs: jobs.map(withEffectiveTargetType),
         pagination: {
           page: parseInt(page),
           limit: parseInt(limit),
@@ -1663,26 +1629,13 @@ export const getAllJobs = asyncHandler(async (req, res) => {
 // 11. GET JOB BY ID
 // ============================================
 export const getJobById = asyncHandler(async (req, res) => {
+  if (req.user.userType === "customer") return readPublication(req,res,"service","detail");
   const { id } = req.params;
   if (!/^[0-9a-fA-F]{24}$/.test(id)) {
     throw new ApiError(404, "Job not found");
   }
 
-  const isCustomer = req.user.userType === "customer";
-  const customer = isCustomer
-    ? await getActiveCustomerForUser(req.user)
-    : null;
-  const jobQuery = isCustomer
-    ? Job.findOne({
-        _id: id,
-        customerId: customer._id,
-        status: {
-          $in: CUSTOMER_VISIBLE_JOB_STATUSES,
-        },
-        isDeleted: false,
-      })
-    : Job.findById(id);
-
+  const jobQuery = Job.findById(id);
   const job = await jobQuery
     .populate(
       "atmId",
@@ -1713,20 +1666,8 @@ export const getJobById = asyncHandler(async (req, res) => {
   const isAdmin = ["admin", "superAdmin"].includes(req.user.userType);
   const isAssigned =
     job.assignedEmployeeId?._id?.toString() === req.user._id.toString();
-  if (!isCustomer && !isAdmin && !isAssigned) {
+  if (!isAdmin && !isAssigned) {
     throw new ApiError(403, "Access denied");
-  }
-
-  if (isCustomer) {
-    return res
-      .status(200)
-      .json(
-        new ApiResponse(
-          200,
-          withEffectiveTargetType(toCustomerSafeJob(job)),
-          "Job fetched successfully",
-        ),
-      );
   }
 
   const responseJob = await addEmployeeCodes(job);
@@ -1872,13 +1813,13 @@ export const getMyJobPerformance = asyncHandler(async (req, res) => {
 // 13. GET JOB HISTORY
 // ============================================
 export const getJobHistory = asyncHandler(async (req, res) => {
+  if (req.user.userType === "customer") return readPublication(req,res,"service","history");
   const { id } = req.params;
-  const isCustomer = req.user.userType === "customer";
   const job = await Job.findById(id);
   if (!job || job.isDeleted) {
     throw new ApiError(
       404,
-      isCustomer ? "Job history not found" : "Job not found",
+      "Job not found",
     );
   }
 
@@ -1886,29 +1827,11 @@ export const getJobHistory = asyncHandler(async (req, res) => {
   const isAssigned =
     job.assignedEmployeeId?.toString() === req.user._id.toString();
 
-  if (isCustomer) {
-    const customer = await getActiveCustomerForUser(req.user);
-    if (
-      !sameCustomerId(job.customerId, customer._id) ||
-      !isCustomerVisibleJob(job)
-    ) {
-      throw new ApiError(404, "Job history not found");
-    }
-  } else if (!isAdmin && !isAssigned) {
+  if (!isAdmin && !isAssigned) {
     throw new ApiError(403, "Access denied");
   }
 
-  let historyQuery = JobHistory.find({ jobId: id });
-  if (isCustomer) {
-    historyQuery = historyQuery.select(
-      "_id action fromStatus toStatus performedAt",
-    );
-  } else {
-    historyQuery = historyQuery.populate(
-      "performedBy",
-      "firstName lastName userType",
-    );
-  }
+  const historyQuery = JobHistory.find({ jobId: id }).populate("performedBy", "firstName lastName userType");
   const history = await historyQuery.sort({ performedAt: -1 });
 
   return res
@@ -1916,7 +1839,7 @@ export const getJobHistory = asyncHandler(async (req, res) => {
     .json(
       new ApiResponse(
         200,
-        isCustomer ? history.map(toCustomerSafeHistory) : history,
+        history,
         "Job history fetched",
       ),
     );

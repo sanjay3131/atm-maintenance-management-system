@@ -22,11 +22,9 @@ const SUPPORTED_IMAGE_MIME_TYPES = [
   "image/webp",
 ];
 
-const isNonNegativeInteger = (value) =>
-  Number.isInteger(value) && value >= 0;
+const isNonNegativeInteger = (value) => Number.isInteger(value) && value >= 0;
 
-const isPositiveInteger = (value) =>
-  Number.isInteger(value) && value >= 1;
+const isPositiveInteger = (value) => Number.isInteger(value) && value >= 1;
 
 const jobPhotoUploadAssetSchema = new mongoose.Schema(
   {
@@ -72,6 +70,9 @@ const jobPhotoUploadAssetSchema = new mongoose.Schema(
       trim: true,
       default: null,
     },
+    storageProvider: { type: String, enum: ["cloudinary"] },
+    deliveryType: { type: String, enum: ["authenticated"] },
+    assetVersion: Number,
     resourceType: {
       type: String,
       required: true,
@@ -91,8 +92,7 @@ const jobPhotoUploadAssetSchema = new mongoose.Schema(
       type: Number,
       default: null,
       validate: {
-        validator: (value) =>
-          value === null || isNonNegativeInteger(value),
+        validator: (value) => value === null || isNonNegativeInteger(value),
         message: "cloudinaryBytes must be a non-negative integer",
       },
     },

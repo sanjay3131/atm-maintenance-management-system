@@ -1,3 +1,11 @@
+import { internalPhotoView } from "../../config/internalEvidence.js";
+import {
+  auditEvidenceId,
+  evidenceUploadOptions,
+  validateEvidenceAsset,
+  evidenceDeliveryUrl,
+  evidenceDeliveryType,
+} from "../../config/evidenceAsset.js";
 import asyncHandler from "../../utils/asyncHandler.js";
 import ApiResponse from "../../utils/ApiResponse.js";
 import ApiError from "../../utils/ApiError.js";
@@ -5,14 +13,10 @@ import mongoose from "mongoose";
 import cloudinary from "../../config/cloudinary.js";
 import AMCPhoto from "./amcPhoto.model.js";
 import AMC from "../amc/amc.model.js";
-import {
-  getActiveCustomerForUser,
-  sameCustomerId,
-  toCustomerSafeAMCPhoto,
-} from "../customers/customerAccess.js";
+import { read as readPublication } from "../customerPublications/customerReads.js";
 import { AMC_CONFIG, AMC_STATUS } from "../amc/amc.config.js";
 
-const rollbackUploadedBatch = async ({ publicIds, photoIds, amcId }) => {
+const rollbackUploadedBatch = async ({ assets, photoIds, amcId }) => {
   const cleanupErrors = [];
   let photoRecordsRemoved = photoIds.length === 0;
 
@@ -31,13 +35,17 @@ const rollbackUploadedBatch = async ({ publicIds, photoIds, amcId }) => {
   }
 
   if (photoRecordsRemoved) {
-    for (const publicId of publicIds) {
+    for (const asset of assets) {
+      const publicId = asset.public_id;
       try {
         const result = await cloudinary.uploader.destroy(publicId, {
           resource_type: "image",
+          type: asset.type,
         });
         if (!["ok", "not found"].includes(result?.result)) {
-          cleanupErrors.push(`Cloudinary object ${publicId}: unexpected delete response`);
+          cleanupErrors.push(
+            `Cloudinary object ${publicId}: unexpected delete response`,
+          );
         }
       } catch (error) {
         cleanupErrors.push(`Cloudinary object ${publicId}: ${error.message}`);
@@ -102,11 +110,11 @@ export const uploadAMCPhotos = asyncHandler(async (req, res) => {
   let persistenceOutcomeUnknown = false;
   try {
     for (const file of req.files) {
+      const publicId = auditEvidenceId(amcId);
       const uploadResult = await new Promise((resolve, reject) => {
         const stream = cloudinary.uploader.upload_stream(
           {
-            folder: AMC_CONFIG.CLOUDINARY_FOLDER(amcId),
-            resource_type: "image",
+            ...evidenceUploadOptions(publicId),
             transformation: [{ quality: "auto", fetch_format: "auto" }],
             tags: [`amc_${amcId}`, `atm_${amc.atmId}`],
           },
@@ -117,30 +125,40 @@ export const uploadAMCPhotos = asyncHandler(async (req, res) => {
         );
         stream.end(file.buffer);
       });
-      if (uploadResult?.public_id) {
+      if (
+        uploadResult?.public_id === publicId &&
+        ["authenticated", "upload"].includes(uploadResult?.type)
+      ) {
         uploadedAssets.push({ uploadResult, file });
       }
-      if (!uploadResult?.public_id || !uploadResult.secure_url) {
-        throw new Error("Cloudinary returned an incomplete photo upload result");
-      }
+      validateEvidenceAsset(uploadResult, publicId);
     }
 
     for (const { uploadResult, file } of uploadedAssets) {
-      const thumbnailUrl = cloudinary.url(uploadResult.public_id, {
-        width: 300,
-        height: 300,
-        crop: "fill",
-        quality: "auto",
-        fetch_format: "auto",
-      });
+      const trusted = validateEvidenceAsset(
+        uploadResult,
+        uploadResult.public_id,
+      );
+      const uploadedAt = new Date(uploadResult.created_at);
+      if (Number.isNaN(uploadedAt.getTime())) {
+        throw new Error("Authenticated evidence upload time is invalid");
+      }
+      const thumbnailUrl = evidenceDeliveryUrl(trusted, "thumbnail");
       let photo;
       try {
         photo = await AMCPhoto.create({
           amcId,
           atmId: amc.atmId,
           uploadedBy: req.user._id,
-          publicId: uploadResult.public_id,
-          url: uploadResult.secure_url,
+          publicId: trusted.publicId,
+          storageProvider: trusted.storageProvider,
+          deliveryType: trusted.deliveryType,
+          resourceType: trusted.resourceType,
+          assetId: trusted.assetId,
+          assetVersion: trusted.assetVersion,
+          format: trusted.format,
+          uploadedAt,
+          url: trusted.url,
           thumbnailUrl,
           originalName: file.originalname,
           size: uploadResult.bytes || file.size,
@@ -196,8 +214,8 @@ export const uploadAMCPhotos = asyncHandler(async (req, res) => {
       }
 
       const cleanupErrors = await rollbackUploadedBatch({
-        publicIds: uploadedAssets
-          .map(({ uploadResult }) => uploadResult.public_id)
+        assets: uploadedAssets
+          .map(({ uploadResult }) => uploadResult)
           .filter(Boolean),
         photoIds: savedPhotos.map((photo) => photo._id),
         amcId,
@@ -218,8 +236,8 @@ export const uploadAMCPhotos = asyncHandler(async (req, res) => {
       {
         photos: savedPhotos.map((p) => ({
           _id: p._id,
-          url: p.url,
-          thumbnailUrl: p.thumbnailUrl,
+          url: internalPhotoView(p, "audit").url,
+          thumbnailUrl: internalPhotoView(p, "audit").thumbnailUrl,
           uploadedAt: p.uploadedAt,
         })),
         uploaded: savedPhotos.length,
@@ -233,6 +251,8 @@ export const uploadAMCPhotos = asyncHandler(async (req, res) => {
 });
 
 export const getAMCPhotos = asyncHandler(async (req, res) => {
+  if (req.user.userType === "customer")
+    return readPublication(req, res, "audit", "photos");
   const { amcId } = req.params;
 
   const amc = await AMC.findById(amcId);
@@ -243,25 +263,8 @@ export const getAMCPhotos = asyncHandler(async (req, res) => {
   const isSupervisor = req.user.userType === "supervisor";
   const isEmployee = amc.employeeId?.toString() === req.user._id.toString();
 
-  if (req.user.userType === "customer") {
-    const customer = await getActiveCustomerForUser(req.user);
-    if (
-      !sameCustomerId(amc.customerId, customer._id) ||
-      amc.status !== AMC_STATUS.COMPLETED
-    ) {
-      throw new ApiError(404, "AMC not found");
-    }
-  }
-
-  if (
-    !isAdmin &&
-    !isEmployee &&
-    !isSupervisor &&
-    req.user.userType !== "customer"
-  ) {
+  if (!isAdmin && !isEmployee && !isSupervisor)
     throw new ApiError(403, "Access denied");
-  }
-
   if (isSupervisor) {
     const Employee = (await import("../employees/employee.model.js")).default;
     const supervised = await Employee.findOne({
@@ -273,27 +276,24 @@ export const getAMCPhotos = asyncHandler(async (req, res) => {
 
   let photoQuery = AMCPhoto.find({ amcId, isExpired: false });
   if (isSupervisor) {
-    photoQuery = photoQuery.select("_id url thumbnailUrl uploadedAt");
+    photoQuery = photoQuery.select(
+      "_id url thumbnailUrl uploadedAt publicId storageProvider deliveryType resourceType assetId assetVersion format",
+    );
   } else {
     photoQuery = photoQuery.populate("uploadedBy", "firstName lastName");
   }
   photoQuery = photoQuery.sort({ uploadedAt: 1 });
   const photos = await photoQuery;
 
-  return res
-    .status(200)
-    .json(
-      new ApiResponse(
-        200,
-        {
-          photos:
-            req.user.userType === "customer"
-              ? photos.map(toCustomerSafeAMCPhoto)
-              : photos,
-        },
-        "AMC photos fetched",
-      ),
-    );
+  return res.status(200).json(
+    new ApiResponse(
+      200,
+      {
+        photos,
+      },
+      "AMC photos fetched",
+    ),
+  );
 });
 
 export const deleteAMCPhoto = asyncHandler(async (req, res) => {
@@ -350,6 +350,7 @@ export const deleteAMCPhoto = asyncHandler(async (req, res) => {
         {
           $set: {
             isExpired: true,
+            storageDeletionPending: true,
             expiredAt: new Date(),
             url: null,
             thumbnailUrl: null,
@@ -370,13 +371,21 @@ export const deleteAMCPhoto = asyncHandler(async (req, res) => {
 
   const { deleteSinglePhoto } =
     await import("../../config/cloudinaryCleanup.js");
-  const deleted = await deleteSinglePhoto(publicId);
+  const deleted = await deleteSinglePhoto(
+    publicId,
+    evidenceDeliveryType(photo),
+  );
   if (!deleted) {
     throw new ApiError(
       502,
       "Photo was removed from the AMC, but storage cleanup failed. Contact support.",
     );
   }
+
+  await AMCPhoto.updateOne(
+    { _id: photo._id, storageDeletionPending: true },
+    { $set: { storageDeletionPending: false } },
+  );
 
   return res.status(200).json(new ApiResponse(200, null, "Photo deleted"));
 });

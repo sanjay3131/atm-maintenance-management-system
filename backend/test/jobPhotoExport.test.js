@@ -119,27 +119,15 @@ test("job photo ZIP preserves original supported formats and uses ordered names"
     assert.equal(result.filename, "JOB-2026-101.zip");
     const archive = new AdmZip(result.buffer);
     assert.deepEqual(
-      archive.getEntries().map((entry) => entry.entryName).sort(),
+      archive
+        .getEntries()
+        .map((entry) => entry.entryName)
+        .sort(),
       ["After_1.webp", "Before_1.png", "Before_2.jpg"],
     );
-    assert.ok(
-      archive
-        .getEntry("Before_1.png")
-        .getData()
-        .equals(png),
-    );
-    assert.ok(
-      archive
-        .getEntry("Before_2.jpg")
-        .getData()
-        .equals(jpeg),
-    );
-    assert.ok(
-      archive
-        .getEntry("After_1.webp")
-        .getData()
-        .equals(webp),
-    );
+    assert.ok(archive.getEntry("Before_1.png").getData().equals(png));
+    assert.ok(archive.getEntry("Before_2.jpg").getData().equals(jpeg));
+    assert.ok(archive.getEntry("After_1.webp").getData().equals(webp));
   } finally {
     globalThis.fetch = originalFetch;
     mocks.restore();
@@ -166,35 +154,38 @@ test("job photo PDF pairs photos without cropping and handles missing sides", as
   };
 
   try {
-    await withPhotoFetch(async (url, options) => {
-      assert.equal(options.redirect, "error");
-      assert.match(new URL(url).pathname, /\/f_jpg\//);
-      return new Response(png, {
-        status: 200,
-        headers: { "content-length": String(png.length) },
-      });
-    }, async () => {
-      const result = await generateJobPhotoPdf(job);
-      const pageCount =
-        result.buffer.toString("latin1").match(/\/Type\s*\/Page\b/g)?.length ??
-        0;
-      assert.equal(result.filename, "JOB-2026-101.pdf");
-      assert.equal(pageCount, 2);
-      assert.equal(imageOptions.length, 3);
-      assert.ok(
-        imageOptions.every(
-          ({ options: imageOption }) =>
-            imageOption.fit?.length === 2 &&
-            imageOption.align === "center" &&
-            imageOption.valign === "center",
-        ),
-      );
-      assert.ok(renderedText.includes("Job ID: JOB-2026-101"));
-      assert.ok(renderedText.includes("Before Photo 1"));
-      assert.ok(renderedText.includes("After Photo 1"));
-      assert.ok(renderedText.includes("Before Photo 2"));
-      assert.ok(renderedText.includes("After Photo 2"));
-    });
+    await withPhotoFetch(
+      async (url, options) => {
+        assert.equal(options.redirect, "error");
+        assert.match(new URL(url).pathname, /\/f_jpg\//);
+        return new Response(png, {
+          status: 200,
+          headers: { "content-length": String(png.length) },
+        });
+      },
+      async () => {
+        const result = await generateJobPhotoPdf(job);
+        const pageCount =
+          result.buffer.toString("latin1").match(/\/Type\s*\/Page\b/g)
+            ?.length ?? 0;
+        assert.equal(result.filename, "JOB-2026-101.pdf");
+        assert.equal(pageCount, 2);
+        assert.equal(imageOptions.length, 3);
+        assert.ok(
+          imageOptions.every(
+            ({ options: imageOption }) =>
+              imageOption.fit?.length === 2 &&
+              imageOption.align === "center" &&
+              imageOption.valign === "center",
+          ),
+        );
+        assert.ok(renderedText.includes("Job ID: JOB-2026-101"));
+        assert.ok(renderedText.includes("Before Photo 1"));
+        assert.ok(renderedText.includes("After Photo 1"));
+        assert.ok(renderedText.includes("Before Photo 2"));
+        assert.ok(renderedText.includes("After Photo 2"));
+      },
+    );
   } finally {
     PDFDocument.prototype.text = originalText;
     PDFDocument.prototype.image = originalImage;
@@ -220,7 +211,10 @@ test("job photo PDF creates a readable document when no photos exist", async () 
 test("job photo exports reject untrusted Cloudinary URLs and oversized images", async () => {
   const originalFetch = globalThis.fetch;
   const mocks = installPhotoMocks([
-    { ...photo("before-1", "before", "jpg"), url: "http://127.0.0.1/image.jpg" },
+    {
+      ...photo("before-1", "before", "jpg"),
+      url: "http://127.0.0.1/image.jpg",
+    },
   ]);
   let fetchCalled = false;
   globalThis.fetch = async () => {
@@ -232,8 +226,7 @@ test("job photo exports reject untrusted Cloudinary URLs and oversized images", 
     await assert.rejects(generateJobPhotoZip(job), { statusCode: 502 });
     assert.equal(fetchCalled, false);
 
-    JobPhoto.find = () =>
-      createQuery([photo("before-1", "before", "jpg")]);
+    JobPhoto.find = () => createQuery([photo("before-1", "before", "jpg")]);
     await withPhotoFetch(
       async () =>
         new Response(Buffer.alloc(5 * 1024 * 1024 + 1), { status: 200 }),
@@ -342,5 +335,56 @@ test("job photo download routes authorize only admins and super admins", async (
         ),
       (error) => error.statusCode === 403,
     );
+  }
+});
+
+test("authenticated evidence is fetched with a signed server URL for ZIP and PDF", async () => {
+  const cloudinary = (await import("../src/config/cloudinary.js")).default;
+  cloudinary.config({ cloud_name: "fixture", api_secret: "fixture-only" });
+  const privatePhoto = {
+    ...photo("before-1", "before", "jpg"),
+    publicId: "jobs/fixture/before/one",
+    assetId: "provider-asset",
+    storageProvider: "cloudinary",
+    deliveryType: "authenticated",
+    resourceType: "image",
+    assetVersion: 123,
+    format: "jpg",
+    url: "https://res.cloudinary.com/fixture/image/authenticated/v123/jobs/fixture/before/one.jpg",
+  };
+  const mocks = installPhotoMocks([privatePhoto]);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, options) => {
+    assert.equal(options.redirect, "error");
+    assert.match(String(url), /image\/authenticated\/s--/);
+    return new Response(png, {
+      headers: { "content-length": String(png.length) },
+    });
+  };
+  try {
+    const single = { ...job, beforePhotos: ["before-1"], afterPhotos: [] };
+    const zip = await generateJobPhotoZip(single);
+    assert.ok(zip.buffer.length > 0);
+    const pdf = await generateJobPhotoPdf(single);
+    assert.ok(pdf.buffer.toString("latin1").startsWith("%PDF"));
+  } finally {
+    globalThis.fetch = originalFetch;
+    mocks.restore();
+  }
+});
+
+test("missing stored evidence does not abort an otherwise valid Job export", async () => {
+  const mocks = installPhotoMocks([photo("before-1", "before", "jpg")]);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(null, { status: 404 });
+  try {
+    const single = { ...job, beforePhotos: ["before-1"], afterPhotos: [] };
+    const zip = await generateJobPhotoZip(single);
+    assert.ok(zip.buffer.length > 0);
+    const pdf = await generateJobPhotoPdf(single);
+    assert.ok(pdf.buffer.toString("latin1").startsWith("%PDF"));
+  } finally {
+    globalThis.fetch = originalFetch;
+    mocks.restore();
   }
 });

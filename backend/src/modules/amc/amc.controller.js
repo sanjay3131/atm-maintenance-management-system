@@ -1,3 +1,4 @@
+import { internalPhotoView } from "../../config/internalEvidence.js";
 import asyncHandler from "../../utils/asyncHandler.js";
 import ApiResponse from "../../utils/ApiResponse.js";
 import ApiError from "../../utils/ApiError.js";
@@ -12,20 +13,12 @@ import {
   validateAmcCompletion,
   getAmcDashboardStats,
 } from "./amc.service.js";
-import {
-  AMC_STATUS,
-  AMC_CONFIG,
-  VALID_AMC_TRANSITIONS,
-} from "./amc.config.js";
+import { AMC_STATUS, AMC_CONFIG, VALID_AMC_TRANSITIONS } from "./amc.config.js";
 import { validateChecklist } from "./amcChecklist.js";
 import { createNotification } from "../notification/notification.service.js";
 import User from "../users/user.model.js";
 import mongoose from "mongoose";
-import {
-  getActiveCustomerForUser,
-  sameCustomerId,
-  toCustomerSafeAMC,
-} from "../customers/customerAccess.js";
+import { read as readPublication } from "../customerPublications/customerReads.js";
 import { getBusinessDateParts } from "../jobs/recurringMaintenance.utils.js";
 
 // ============================================
@@ -226,6 +219,8 @@ const toAdminAMCResponse = (amc) => {
 };
 
 export const getAMCById = asyncHandler(async (req, res) => {
+  if (req.user.userType === "customer")
+    return readPublication(req, res, "audit", "detail");
   const { id } = req.params;
   if (!mongoose.isValidObjectId(id)) {
     throw new ApiError(400, "Invalid AMC ID");
@@ -255,16 +250,18 @@ export const getAMCById = asyncHandler(async (req, res) => {
         )
         .populate("bankId", "bankName bankCode")
         .populate("districtId", "districtName")
-        .populate("photos", "url thumbnailUrl uploadedAt gpsData");
+        .populate(
+          "photos",
+          "url thumbnailUrl uploadedAt gpsData publicId storageProvider deliveryType resourceType assetId assetVersion format",
+        );
 
   if (!amc || amc.isDeleted) throw new ApiError(404, "AMC not found");
 
   // Authorization
   const isAdmin = ["admin", "superAdmin"].includes(req.user.userType);
   const isEmployee = req.user.userType === "employee";
-  const isCustomer = req.user.userType === "customer";
 
-  if (!isAdmin && !isSupervisor && !isEmployee && !isCustomer) {
+  if (!isAdmin && !isSupervisor && !isEmployee) {
     throw new ApiError(403, "Access denied");
   }
 
@@ -299,32 +296,24 @@ export const getAMCById = asyncHandler(async (req, res) => {
     }
   }
 
-  if (isCustomer) {
-    const customer = await getActiveCustomerForUser(req.user);
-    if (
-      !sameCustomerId(amc.customerId, customer._id) ||
-      amc.status !== AMC_STATUS.COMPLETED
-    ) {
-      throw new ApiError(404, "AMC not found");
-    }
-    return res
-      .status(200)
-      .json(
-        new ApiResponse(200, toCustomerSafeAMC(amc), "AMC fetched"),
-      );
-  }
-
-  return res.status(200).json(
-    new ApiResponse(
-      200,
-      isSupervisor
-        ? toSupervisorAMCResponse(amc, true)
-        : isAdmin
-          ? toAdminAMCResponse(amc)
-          : amc,
-      "AMC fetched",
-    ),
-  );
+  return res
+    .status(200)
+    .json(
+      new ApiResponse(
+        200,
+        isSupervisor
+          ? toSupervisorAMCResponse(amc, true)
+          : isAdmin
+            ? toAdminAMCResponse(amc)
+            : {
+                ...amc.toObject(),
+                photos: (amc.photos || []).map((photo) =>
+                  internalPhotoView(photo, "audit"),
+                ),
+              },
+        "AMC fetched",
+      ),
+    );
 });
 
 // ============================================
@@ -339,9 +328,7 @@ export const startAMC = asyncHandler(async (req, res) => {
   await validateAmcStart(amc, req.user._id);
 
   const startableStatuses = Object.entries(VALID_AMC_TRANSITIONS)
-    .filter(([, transitions]) =>
-      transitions.includes(AMC_STATUS.IN_PROGRESS),
-    )
+    .filter(([, transitions]) => transitions.includes(AMC_STATUS.IN_PROGRESS))
     .map(([status]) => status);
   const visitDate = new Date();
   const startedAmc = await AMC.findOneAndUpdate(
@@ -464,9 +451,7 @@ export const completeAMC = asyncHandler(async (req, res) => {
     throw new ApiError(409, "AMC is already completed");
   }
 
-  if (
-    !VALID_AMC_TRANSITIONS[amc.status]?.includes(AMC_STATUS.COMPLETED)
-  ) {
+  if (!VALID_AMC_TRANSITIONS[amc.status]?.includes(AMC_STATUS.COMPLETED)) {
     throw new ApiError(400, `Cannot complete AMC with status: ${amc.status}`);
   }
 
@@ -513,7 +498,10 @@ export const completeAMC = asyncHandler(async (req, res) => {
     { new: true, runValidators: true },
   );
   if (!completedAMC) {
-    throw new ApiError(409, "AMC visit was completed or changed by another request");
+    throw new ApiError(
+      409,
+      "AMC visit was completed or changed by another request",
+    );
   }
 
   // Notify admin
@@ -608,7 +596,8 @@ export const getAllAMC = asyncHandler(async (req, res) => {
           .populate("employeeId", "firstName lastName email phoneNumber")
           .populate("bankId", "bankName")
           .populate("customerId", "customerName")
-          .populate("districtId", "districtName"))
+          .populate("districtId", "districtName")
+    )
       .sort({ year: -1, month: -1, createdAt: -1 })
       .skip(skip)
       .limit(parseInt(limit)),
@@ -769,6 +758,8 @@ export const getEmployeeAMCSummary = asyncHandler(async (req, res) => {
 // 10. DOWNLOAD AMC PDF REPORT
 // ============================================
 export const downloadAMCReport = asyncHandler(async (req, res) => {
+  if (req.user.userType === "customer")
+    return readPublication(req, res, "audit", "pdf");
   const { id } = req.params;
   if (!mongoose.isValidObjectId(id)) {
     throw new ApiError(400, "Invalid AMC ID");
@@ -779,24 +770,13 @@ export const downloadAMCReport = asyncHandler(async (req, res) => {
   // Authorization
   const isAdmin = ["admin", "superAdmin"].includes(req.user.userType);
   const isSupervisor = req.user.userType === "supervisor";
-  const isCustomer = req.user.userType === "customer";
   const isEmployee = req.user.userType === "employee";
 
   if (isEmployee && amc.employeeId.toString() !== req.user._id.toString()) {
     throw new ApiError(403, "Access denied");
   }
 
-  if (isCustomer) {
-    const customer = await getActiveCustomerForUser(req.user);
-    if (
-      !sameCustomerId(amc.customerId, customer._id) ||
-      amc.status !== AMC_STATUS.COMPLETED
-    ) {
-      throw new ApiError(404, "AMC not found");
-    }
-  }
-
-  if (!isAdmin && !isSupervisor && !isEmployee && !isCustomer) {
+  if (!isAdmin && !isSupervisor && !isEmployee) {
     throw new ApiError(403, "Access denied");
   }
 
@@ -815,7 +795,6 @@ export const downloadAMCReport = asyncHandler(async (req, res) => {
 
   const { generateAMCPDF } = await import("../reports/amcReport.service.js");
   const { buffer, filename } = await generateAMCPDF(id, {
-    customerSafe: isCustomer,
     supervisorSafe: isSupervisor,
     embedPhotos: isAdmin,
   });

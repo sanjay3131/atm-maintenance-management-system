@@ -1,3 +1,4 @@
+import {installPublications} from "./publicationFixtures.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
@@ -412,6 +413,7 @@ test("mounted routes enforce customer scope, status, photo ownership, and operat
     ),
   );
 
+  installPublications(override,customers,jobs,amcs);
   try {
     await withServer(async (baseUrl) => {
       const request = (path, id, options = {}) =>
@@ -553,7 +555,7 @@ test("mounted routes enforce customer scope, status, photo ownership, and operat
         );
       });
 
-      await t.test("customer job photo endpoints deny foreign jobs and return only associated photos", async () => {
+      await t.test("customer job photo endpoints deny foreign jobs and withhold public assets", async () => {
         assert.equal(
           (await request(`/photos/job/${ids.jobB}`, ids.userA)).status,
           404,
@@ -566,7 +568,7 @@ test("mounted routes enforce customer scope, status, photo ownership, and operat
         const body = await response.json();
         assert.deepEqual(
           body.data.photos.map((photo) => photo.url),
-          [jobPhotos[0].url],
+          [],
         );
         const portalResponse = await request(
           `/customers/portal/jobs/${ids.jobA}/photos`,
@@ -577,7 +579,7 @@ test("mounted routes enforce customer scope, status, photo ownership, and operat
         assert.deepEqual(portalBody.data.beforePhotos, []);
         assert.deepEqual(
           portalBody.data.afterPhotos.map((photo) => photo.url),
-          [jobPhotos[0].url],
+          [],
         );
         assert.equal(
           JSON.stringify(portalBody.data).includes("job-b"),
@@ -646,7 +648,13 @@ test("mounted routes enforce customer scope, status, photo ownership, and operat
           `/amc/${ids.amcA}`,
           ids.supervisor,
         );
-        assert.equal(supervisorAmcDetail.status, 200);
+        assert.equal(
+          supervisorAmcDetail.status,
+          200,
+          supervisorAmcDetail.status === 500
+            ? await supervisorAmcDetail.text()
+            : undefined,
+        );
         assert.equal(
           (await request(`/amc/${ids.amcA}`, ids.employee)).status,
           200,

@@ -1,3 +1,7 @@
+import {
+  authenticatedEvidence,
+  evidenceDeliveryUrl,
+} from "../../config/evidenceAsset.js";
 import PDFDocument from "pdfkit";
 import AdmZip from "adm-zip";
 import AMC from "../amc/amc.model.js";
@@ -14,8 +18,7 @@ const safeFilenamePart = (value, fallback) =>
     .replace(/^[._-]+|[._-]+$/g, "")
     .slice(0, 80) || fallback;
 
-const getATMDisplayId = (atm) =>
-  atm?.clientAtmId?.trim() || atm?.atmId || "";
+const getATMDisplayId = (atm) => atm?.clientAtmId?.trim() || atm?.atmId || "";
 
 const getAMCVisitDate = (amc) => {
   for (const value of [amc.visitDate, amc.completedAt]) {
@@ -26,7 +29,12 @@ const getAMCVisitDate = (amc) => {
 
   const year = Number(amc.year);
   const month = Number(amc.month);
-  if (Number.isInteger(year) && Number.isInteger(month) && month >= 1 && month <= 12) {
+  if (
+    Number.isInteger(year) &&
+    Number.isInteger(month) &&
+    month >= 1 &&
+    month <= 12
+  ) {
     return new Date(Date.UTC(year, month - 1, 1));
   }
 
@@ -82,7 +90,10 @@ const getCloudinaryPhotoURL = (rawURL, convertToJpeg = false) => {
     url.password ||
     !url.pathname.includes("/image/upload/")
   ) {
-    throw new ApiError(502, "Photo evidence uses an unsupported storage address");
+    throw new ApiError(
+      502,
+      "Photo evidence uses an unsupported storage address",
+    );
   }
 
   if (convertToJpeg) {
@@ -125,11 +136,14 @@ const readPhotoResponse = async (response) => {
 
 const fetchAMCPhoto = async (photo, index, total, convertToJpeg = false) => {
   try {
-    const url = getCloudinaryPhotoURL(photo.url, convertToJpeg);
+    const url = authenticatedEvidence(photo)
+      ? evidenceDeliveryUrl(photo, convertToJpeg ? "report" : "original")
+      : getCloudinaryPhotoURL(photo.url, convertToJpeg);
     const response = await fetch(url, {
       redirect: "error",
       signal: AbortSignal.timeout(PHOTO_FETCH_TIMEOUT_MS),
     });
+    if ([404, 410].includes(response.status)) return null;
     if (!response.ok) throw new Error("Photo storage returned an error");
 
     const buffer = await readPhotoResponse(response);
@@ -191,28 +205,24 @@ export const generateAMCPDF = async (
   doc.on("data", (chunk) => buffers.push(chunk));
   const photosQuery = AMCPhoto.find({ amcId, isExpired: false });
   if (supervisorSafe) photosQuery.select("_id");
-  else if (embedPhotos) photosQuery.select("_id url mimeType uploadedAt");
+  else if (embedPhotos)
+    photosQuery.select(
+      "_id url publicId storageProvider deliveryType resourceType assetId assetVersion format mimeType uploadedAt",
+    );
   const photos = await photosQuery.sort({ uploadedAt: 1 });
-  const photoBuffers = embedPhotos
-    ? await Promise.all(
-        photos.map((photo, index) =>
-          fetchAMCPhoto(photo, index, photos.length, true),
-        ),
-      )
-    : [];
+  const photoBuffers = [];
+  if (embedPhotos)
+    for (const [index, photo] of photos.entries())
+      photoBuffers.push(await fetchAMCPhoto(photo, index, photos.length, true));
 
   doc.fontSize(20).text("AMC Audit Report");
   doc.moveDown(0.6);
   doc.fontSize(12);
   const atm = amc.atmId && typeof amc.atmId === "object" ? amc.atmId : {};
   const employee =
-    amc.employeeId && typeof amc.employeeId === "object"
-      ? amc.employeeId
-      : {};
+    amc.employeeId && typeof amc.employeeId === "object" ? amc.employeeId : {};
   const customer =
-    amc.customerId && typeof amc.customerId === "object"
-      ? amc.customerId
-      : {};
+    amc.customerId && typeof amc.customerId === "object" ? amc.customerId : {};
   const displayDateTime = (value) =>
     value
       ? new Intl.DateTimeFormat("en-IN", {
@@ -240,12 +250,16 @@ export const generateAMCPDF = async (
   doc.text(`Visit started: ${displayDateTime(amc.visitDate)}`);
   doc.text(`Completed: ${displayDateTime(amc.completedAt)}`);
   if (!customerSafe && !supervisorSafe) {
-    doc.text(`Visit GPS validation: ${amc.gpsValidated ? "Passed" : "Not validated"}`);
+    doc.text(
+      `Visit GPS validation: ${amc.gpsValidated ? "Passed" : "Not validated"}`,
+    );
     if (amc.gpsDistance !== null && amc.gpsDistance !== undefined) {
       doc.text(`GPS distance from ATM: ${amc.gpsDistance}m`);
     }
   }
-  doc.text(`Checklist completion: ${amc.checklistCompleted ? "Complete" : "Incomplete"}`);
+  doc.text(
+    `Checklist completion: ${amc.checklistCompleted ? "Complete" : "Incomplete"}`,
+  );
   doc.text(`Status: ${amc.status || "N/A"}`);
   doc.moveDown();
 
@@ -295,16 +309,21 @@ export const generateAMCPDF = async (
     if (photos.length === 0) {
       doc.text("No photo evidence is available for this AMC.");
     }
-    const pageBottom = () =>
-      doc.page.height - doc.page.margins.bottom;
+    const pageBottom = () => doc.page.height - doc.page.margins.bottom;
     for (let index = 0; index < photoBuffers.length; index++) {
+      if (!photoBuffers[index]) continue;
       doc.addPage();
-      doc.fontSize(12).text(`Photograph ${index + 1} of ${photoBuffers.length}`);
+      doc
+        .fontSize(12)
+        .text(`Photograph ${index + 1} of ${photoBuffers.length}`);
       const imageY = doc.y + 12;
       const imageHeight = pageBottom() - imageY;
       try {
         doc.image(photoBuffers[index].buffer, doc.page.margins.left, imageY, {
-          fit: [doc.page.width - doc.page.margins.left - doc.page.margins.right, imageHeight],
+          fit: [
+            doc.page.width - doc.page.margins.left - doc.page.margins.right,
+            imageHeight,
+          ],
           align: "center",
           valign: "center",
         });
@@ -343,10 +362,7 @@ export const generateAMCPDF = async (
  * Generate ZIP of AMC photos
  */
 export const generateAMCPhotoZip = async (amcId) => {
-  const amc = await AMC.findById(amcId).populate(
-    "atmId",
-    "atmId clientAtmId",
-  );
+  const amc = await AMC.findById(amcId).populate("atmId", "atmId clientAtmId");
   if (!amc || amc.isDeleted) throw new ApiError(404, "AMC not found");
 
   const photos = await AMCPhoto.find({ amcId, isExpired: false }).sort({
@@ -359,11 +375,9 @@ export const generateAMCPhotoZip = async (amcId) => {
   const visitDate = getAMCVisitDateString(amc);
 
   for (let i = 0; i < photos.length; i++) {
-    const { buffer, format } = await fetchAMCPhoto(
-      photos[i],
-      i,
-      photos.length,
-    );
+    const result = await fetchAMCPhoto(photos[i], i, photos.length);
+    if (!result) continue;
+    const { buffer, format } = result;
     zip.addFile(
       `${atmName}_${visitDate}_Photo_${String(i + 1).padStart(2, "0")}.${format}`,
       buffer,
@@ -407,9 +421,9 @@ export const generateBulkAMCZip = async (month, year, filters = {}) => {
 
     for (let i = 0; i < photos.length; i++) {
       try {
-        const response = await fetch(photos[i].url);
-        if (!response.ok) continue;
-        const buffer = Buffer.from(await response.arrayBuffer());
+        const result = await fetchAMCPhoto(photos[i], i, photos.length);
+        if (!result) continue;
+        const { buffer } = result;
         const ext = photos[i].mimeType?.split("/")[1] || "jpg";
         zip.addFile(
           `${atmFolder}/${atmName}_${year}-${String(month).padStart(2, "0")}_${String(i + 1).padStart(2, "0")}.${ext}`,

@@ -32,6 +32,26 @@ The ATM filters intentionally do not require `targetType`, retaining
 compatibility with historical ATM records. The ObjectId type filters exclude
 missing and null target references from unique-index collisions.
 
+## Fresh database index provisioning
+
+The ATM Location Task and ATM Location Request schemas set `autoIndex: false`
+because these indexes are managed by an operator-reviewed process. The reviewed
+workflow migration provisions and verifies the four unique indexes above. On a
+fresh database, the supporting non-unique schema indexes below are not created
+by that migration. Provision them manually before normal workflow traffic to
+retain query-performance parity with existing databases:
+
+| Collection | Key | Default index name |
+| --- | --- | --- |
+| `atmlocationtasks` | `{ assignedEmployeeId: 1, status: 1, createdAt: -1 }` | `assignedEmployeeId_1_status_1_createdAt_-1` |
+| `atmlocationtasks` | `{ status: 1, createdAt: -1 }` | `status_1_createdAt_-1` |
+| `atmlocationrequests` | `{ status: 1, submittedAt: -1 }` | `status_1_submittedAt_-1` |
+
+Check each collection's index inventory before provisioning. These indexes are
+not part of the workflow readiness assertion; startup readiness continues to
+enforce the four unique ATM/Branch definitions and reject legacy or unexpected
+unique location indexes.
+
 ## Execution and rollout order
 
 Do not run this migration until an operator has identified the exact database,

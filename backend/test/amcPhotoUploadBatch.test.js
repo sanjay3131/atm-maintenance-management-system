@@ -5,6 +5,7 @@ import AMCPhoto from "../src/modules/amcPhotos/amcPhoto.model.js";
 import cloudinary from "../src/config/cloudinary.js";
 import { uploadAMCPhotos } from "../src/modules/amcPhotos/amcPhoto.controller.js";
 
+cloudinary.config({ cloud_name: "fixture", api_secret: "fixture-only" });
 const amcId = "64b000000000000000000201";
 const employeeId = "64b000000000000000000202";
 const photoFile = (index) => ({
@@ -42,6 +43,7 @@ const withUploadHarness = async (
   callback,
   {
     failUploadAt,
+    providerType = "authenticated",
     failCreateAt,
     failDestroy = false,
     failPhotoDelete = false,
@@ -63,6 +65,7 @@ const withUploadHarness = async (
   };
   const records = [];
   const deletedCloudinaryIds = [];
+  const uploadedPublicIds = [];
   let sequence = 0;
   let uploadSequence = 0;
   let createSequence = 0;
@@ -113,16 +116,25 @@ const withUploadHarness = async (
     }
     return { deletedCount: previousLength - records.length };
   };
-  cloudinary.uploader.upload_stream = (_options, done) => ({
+  cloudinary.uploader.upload_stream = (options, done) => ({
     end() {
+      assert.equal(options.type, "authenticated");
+      assert.equal(options.overwrite, false);
       uploadSequence += 1;
       if (uploadSequence === failUploadAt) {
         done(new Error("Cloudinary upload failed"));
         return;
       }
+      uploadedPublicIds.push(options.public_id);
       done(null, {
-        public_id: `asset-${uploadSequence}`,
-        secure_url: `https://example.invalid/asset-${uploadSequence}.jpg`,
+        public_id: options.public_id,
+        asset_id: `asset-${uploadSequence}`,
+        resource_type: "image",
+        type: providerType,
+        version: uploadSequence,
+        format: "jpg",
+        created_at: "2026-10-21T09:00:00.000Z",
+        secure_url: `https://res.cloudinary.com/fixture/image/${providerType}/v${uploadSequence}/${options.public_id}.jpg`,
         bytes: 10,
       });
     },
@@ -131,13 +143,13 @@ const withUploadHarness = async (
     deletedCloudinaryIds.push(publicId);
     return { result: failDestroy ? "error" : "ok" };
   };
-  cloudinary.url = (publicId) => `https://example.invalid/${publicId}-thumb.jpg`;
 
   try {
     await callback({
       amc,
       records,
       deletedCloudinaryIds,
+      uploadedPublicIds,
       getUploadCount: () => uploadSequence,
     });
   } finally {
@@ -146,14 +158,17 @@ const withUploadHarness = async (
 };
 
 test("mid-batch Cloudinary failure cleans earlier assets and attaches no photos", async () => {
-  await withUploadHarness(async ({ amc, records, deletedCloudinaryIds }) => {
-    const result = await invoke([photoFile(1), photoFile(2)]);
-    assert.match(result.error.message, /Cloudinary upload failed/);
-    assert.deepEqual(deletedCloudinaryIds, ["asset-1"]);
-    assert.equal(records.length, 0);
-    assert.equal(amc.photoCount, 0);
-    assert.deepEqual(amc.photos, []);
-  }, { failUploadAt: 2 });
+  await withUploadHarness(
+    async ({ amc, records, deletedCloudinaryIds, uploadedPublicIds }) => {
+      const result = await invoke([photoFile(1), photoFile(2)]);
+      assert.match(result.error.message, /Cloudinary upload failed/);
+      assert.deepEqual(deletedCloudinaryIds, uploadedPublicIds);
+      assert.equal(records.length, 0);
+      assert.equal(amc.photoCount, 0);
+      assert.deepEqual(amc.photos, []);
+    },
+    { failUploadAt: 2 },
+  );
 });
 
 test("photo record write with an uncertain outcome retains provider assets for reconciliation", async () => {
@@ -165,7 +180,10 @@ test("photo record write with an uncertain outcome retains provider assets for r
       async ({ amc, records, deletedCloudinaryIds, getUploadCount }) => {
         const result = await invoke([photoFile(1)]);
         assert.equal(result.error.statusCode, 503);
-        assert.match(result.error.message, /Some photo data may have been saved/i);
+        assert.match(
+          result.error.message,
+          /Some photo data may have been saved/i,
+        );
         assert.equal(getUploadCount(), 1);
         assert.equal(records.length, 1);
         assert.equal(amc.photoCount, 0);
@@ -251,7 +269,10 @@ test("completed and unauthorized AMCs reject photo uploads before external uploa
     async ({ getUploadCount }) => {
       const result = await invoke([photoFile(1)]);
       assert.equal(result.error.statusCode, 400);
-      assert.equal(result.error.message, "Cannot upload photos for completed AMC");
+      assert.equal(
+        result.error.message,
+        "Cannot upload photos for completed AMC",
+      );
       assert.equal(getUploadCount(), 0);
     },
     {
@@ -330,5 +351,21 @@ test("concurrent uploads at the six-photo boundary attach only available slots",
         photos: ["existing-1", "existing-2", "existing-3", "existing-4"],
       },
     },
+  );
+});
+
+test("a public provider response is rejected and the accidental asset is cleaned", async () => {
+  await withUploadHarness(
+    async ({ amc, records, deletedCloudinaryIds, uploadedPublicIds }) => {
+      const result = await invoke([photoFile(1)]);
+      assert.match(
+        result.error.message,
+        /Authenticated evidence metadata is invalid/,
+      );
+      assert.deepEqual(deletedCloudinaryIds, uploadedPublicIds);
+      assert.equal(amc.photoCount, 0);
+      assert.equal(records.length, 0);
+    },
+    { providerType: "upload" },
   );
 });

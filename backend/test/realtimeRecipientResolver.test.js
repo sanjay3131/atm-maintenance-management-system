@@ -113,13 +113,13 @@ const makeJob = (customerId, status) => ({
   isDeleted: false,
 });
 
-test("customer-visible job event resolves to its customer", async () => {
+test("verified job events stay internal until a publication is issued", async () => {
   await withResolverMocks(async () => {
     const recipients = await resolveJobRecipients(
       makeJob(customerAId, "VERIFIED"),
     );
 
-    assert.ok(recipients.includes(userIds.customerA));
+    assert.equal(recipients.includes(userIds.customerA), false);
     assert.ok(recipients.includes(userIds.admin));
     assert.ok(recipients.includes(userIds.employee));
     assert.ok(recipients.includes(userIds.supervisor));
@@ -144,7 +144,7 @@ test("customer job event cannot resolve to another customer's account", async ()
       makeJob(customerAId, "CLOSED"),
     );
 
-    assert.ok(recipients.includes(userIds.customerA));
+    assert.equal(recipients.includes(userIds.customerA), false);
     assert.equal(recipients.includes(userIds.customerB), false);
   });
 });

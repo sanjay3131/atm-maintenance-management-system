@@ -1,5 +1,7 @@
+import { evidenceDeliveryType } from "./evidenceAsset.js";
 import cloudinary from "../config/cloudinary.js";
 import JobPhoto from "../modules/jobPhotos/jobPhotos.model.js";
+import AMCPhoto from "../modules/amcPhotos/amcPhoto.model.js";
 
 const PHOTO_TTL_DAYS = 30; // Photos live for 30 days then deleted
 
@@ -33,11 +35,13 @@ export const cleanupOldPhotos = async () => {
       try {
         // Delete from Cloudinary using public_id
         const result = await cloudinary.uploader.destroy(photo.publicId, {
+          type: evidenceDeliveryType(photo),
           resource_type: "image",
         });
 
         if (result.result === "ok" || result.result === "not found") {
           // Mark as expired in DB (don't hard delete — keep audit trail)
+          photo.retentionExpired = true;
           photo.isExpired = true;
           photo.expiredAt = new Date();
           photo.url = null; // Remove URL so it can't be accessed
@@ -79,35 +83,35 @@ export const cleanupOldPhotos = async () => {
 export const deleteJobPhotos = async (jobId) => {
   try {
     const photos = await JobPhoto.find({ jobId, isExpired: false });
-
-    let deletedCount = 0;
-
+    let deleted = 0;
+    let failed = 0;
     for (const photo of photos) {
       try {
-        await cloudinary.uploader.destroy(photo.publicId, {
+        const result = await cloudinary.uploader.destroy(photo.publicId, {
+          type: evidenceDeliveryType(photo),
           resource_type: "image",
         });
-        deletedCount++;
-      } catch (err) {
+        if (!["ok", "not found"].includes(result?.result)) {
+          failed++;
+          continue;
+        }
+        photo.isExpired = true;
+        photo.expiredAt = new Date();
+        photo.url = null;
+        photo.thumbnailUrl = null;
+        await photo.save();
+        deleted++;
+      } catch (error) {
+        failed++;
         console.error(
-          `[Cloudinary] Failed to delete ${photo.publicId}:`,
-          err.message,
+          `[Cloudinary] Failed to delete job photo ${photo._id}:`,
+          error,
         );
       }
     }
-
-    // Soft delete in DB (mark expired)
-    await JobPhoto.updateMany(
-      { jobId },
-      { isExpired: true, expiredAt: new Date(), url: null, thumbnailUrl: null },
-    );
-
-    return { deleted: deletedCount, total: photos.length };
+    return { deleted, failed, total: photos.length };
   } catch (error) {
-    console.error(
-      `[Cloudinary] Error deleting photos for job ${jobId}:`,
-      error,
-    );
+    console.error("[Cloudinary] Job photo cleanup failed:", error);
     return { deleted: 0, error: error.message };
   }
 };
@@ -115,9 +119,10 @@ export const deleteJobPhotos = async (jobId) => {
 /**
  * Delete a single photo immediately
  */
-export const deleteSinglePhoto = async (publicId) => {
+export const deleteSinglePhoto = async (publicId, type = "upload") => {
   try {
     const result = await cloudinary.uploader.destroy(publicId, {
+      type,
       resource_type: "image",
     });
     return result.result === "ok" || result.result === "not found";
@@ -125,6 +130,29 @@ export const deleteSinglePhoto = async (publicId) => {
     console.error(`[Cloudinary] Error deleting ${publicId}:`, error);
     return false;
   }
+};
+
+export const cleanupPendingAuditPhotos = async () => {
+  const pending = await AMCPhoto.find({ storageDeletionPending: true });
+  let deleted = 0;
+  let failed = 0;
+  for (const photo of pending) {
+    try {
+      if (!await deleteSinglePhoto(photo.publicId, evidenceDeliveryType(photo))) {
+        failed++;
+        continue;
+      }
+      await AMCPhoto.updateOne(
+        { _id: photo._id, storageDeletionPending: true },
+        { $set: { storageDeletionPending: false } },
+      );
+      deleted++;
+    } catch (error) {
+      failed++;
+      console.error(`[Cloudinary] Audit photo cleanup failed for ${photo._id}:`, error);
+    }
+  }
+  return { deleted, failed };
 };
 
 /**
@@ -185,11 +213,7 @@ export const getStorageStats = async () => {
           targetType: "$_id.targetType",
           targetId: "$_id.targetId",
           atmId: {
-            $cond: [
-              { $eq: ["$_id.targetType", "ATM"] },
-              "$_id.targetId",
-              null,
-            ],
+            $cond: [{ $eq: ["$_id.targetType", "ATM"] }, "$_id.targetId", null],
           },
           branchId: {
             $cond: [

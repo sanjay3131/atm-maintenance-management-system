@@ -1,3 +1,4 @@
+import {installPublications} from "./publicationFixtures.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
@@ -283,6 +284,7 @@ test("customer report summary and Excel exports enforce historical ownership and
     modelQuery(amcs.filter((record) => matches(record, filter))),
   );
 
+  installPublications(override,customers,jobs,amcs,r=>r.status==="CLOSED"||r.status==="COMPLETED");
   try {
     await withServer(async (baseUrl) => {
       const request = (path, userId, options = {}) =>
@@ -302,10 +304,10 @@ test("customer report summary and Excel exports enforce historical ownership and
         assert.equal(response.status, 200, await response.clone().text());
         const { data } = await response.json();
         assert.equal(data.totalJobs, 1);
-        assert.equal(data.jobsByStatus.CLOSED, 1);
-        assert.equal(data.jobsByStatus.APPROVED, 0);
+        assert.equal(data.jobsByStatus, undefined);
+        assert.equal(JSON.stringify(data).includes("APPROVED"),false);
         assert.equal(data.completedAMCs, 1);
-        assert.equal(data.completionRate, 100);
+        assert.equal(data.completionRate, undefined);
       });
 
       await t.test("job workbook includes only owned eligible records in selected date/status range", async () => {
@@ -320,13 +322,13 @@ test("customer report summary and Excel exports enforce historical ownership and
         );
         assert.equal(
           response.headers.get("content-disposition"),
-          'attachment; filename="customer-job-history-2026-01-01-to-2026-01-31.xlsx"',
+          'attachment; filename="customer-service-history-2026-01-01-to-2026-01-31.xlsx"',
         );
         assert.equal(response.headers.get("cache-control"), "private, no-store");
 
         const workbook = new ExcelJS.Workbook();
         await workbook.xlsx.load(Buffer.from(await response.arrayBuffer()));
-        const worksheet = workbook.getWorksheet("Job History");
+        const worksheet = workbook.getWorksheet("Service History");
         assert.ok(worksheet);
         assert.equal(worksheet.getCell("A4").value, "Job reference");
         assert.equal(worksheet.rowCount, 5);
@@ -360,7 +362,7 @@ test("customer report summary and Excel exports enforce historical ownership and
         assert.equal(response.status, 200);
         const workbook = new ExcelJS.Workbook();
         await workbook.xlsx.load(Buffer.from(await response.arrayBuffer()));
-        const worksheet = workbook.getWorksheet("Completed AMC");
+        const worksheet = workbook.getWorksheet("Completed Audit");
         assert.ok(worksheet);
         assert.equal(worksheet.rowCount, 5);
         assert.equal(worksheet.getCell("A5").value, "AMC-A-COMPLETE");
@@ -386,7 +388,7 @@ test("customer report summary and Excel exports enforce historical ownership and
         assert.equal(response.status, 200);
         const workbook = new ExcelJS.Workbook();
         await workbook.xlsx.load(Buffer.from(await response.arrayBuffer()));
-        const worksheet = workbook.getWorksheet("Job History");
+        const worksheet = workbook.getWorksheet("Service History");
         assert.equal(worksheet.rowCount, 4);
         assert.equal(worksheet.getCell("A4").value, "Job reference");
       });
@@ -431,7 +433,7 @@ test("customer report summary and Excel exports enforce historical ownership and
       });
 
       await t.test("internal report failures do not expose server details", async () => {
-        override(Job, "aggregate", async () => {
+        override(Job, "find", () => {
           throw new Error("private filesystem path /srv/app/backend/private");
         });
         const response = await request(

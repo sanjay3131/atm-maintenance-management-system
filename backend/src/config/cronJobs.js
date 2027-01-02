@@ -1,5 +1,5 @@
 import cron from "node-cron";
-import { cleanupOldPhotos } from "./cloudinaryCleanup.js";
+import { cleanupOldPhotos, cleanupPendingAuditPhotos } from "./cloudinaryCleanup.js";
 import User from "../modules/users/user.model.js";
 import {
   generateMonthlyAMC,
@@ -122,6 +122,7 @@ export const initCronJobs = async () => {
     registerTask("0 2 * * *", async () => {
       console.log("[Cron] Starting Cloudinary FIFO cleanup...");
       const result = await cleanupOldPhotos();
+      await cleanupPendingAuditPhotos();
       console.log("[Cron] Cloudinary cleanup completed:", result);
     });
 

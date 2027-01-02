@@ -1,3 +1,4 @@
+import { read } from "../customerPublications/customerReads.js";
 import mongoose from "mongoose";
 import asyncHandler from "../../utils/asyncHandler.js";
 import ApiResponse from "../../utils/ApiResponse.js";
@@ -5,20 +6,15 @@ import ApiError from "../../utils/ApiError.js";
 import User from "../users/user.model.js";
 import Customer from "./customer.model.js";
 import ATM from "../atms/atm.model.js";
+import CleaningRecord from "../cleaningRecords/cleaningRecord.model.js";
+import RecurringMaintenancePlan from "../jobs/recurringMaintenancePlan.model.js";
 import Bank from "../banks/bank.model.js";
 import Region from "../region/region.model.js";
 import District from "../districts/district.models.js";
-import Job from "../jobs/jobs.model.js";
-import AMC from "../amc/amc.model.js";
 import { sanitizeUser } from "../../utils/sanitizeUser.js";
 import { hashPassword } from "../auth/auth.utils.js";
 import {
-  CUSTOMER_VISIBLE_JOB_STATUSES,
-  getActiveCustomerForUser,
-  sameCustomerId,
-  toCustomerSafeAMC,
-  toCustomerSafeJobPhoto,
-  toCustomerSafeJob,
+  getActiveCustomerForUser, sameCustomerId,
 } from "./customerAccess.js";
 import {
   buildATMGeographicQuery,
@@ -391,7 +387,7 @@ const resolveLegacyBankNameUpdate = async (customer, bankName) => {
 };
 
 const customerPortalATMFields =
-  "atmId clientAtmId locationName address installationType status bankId districtId regionId";
+  "atmId clientAtmId locationName address city installationType status bankId districtId regionId";
 
 const populateCustomerPortalATM = (query) =>
   query
@@ -405,11 +401,23 @@ const toCustomerPortalATM = (atm) => ({
   clientAtmId: atm.clientAtmId ?? null,
   locationName: atm.locationName,
   address: atm.address,
+  city: atm.city ?? null,
   installationType: atm.installationType,
   status: atm.status,
   bank: atm.bankId?.bankName ?? null,
   district: atm.districtId?.districtName ?? null,
   region: atm.regionId?.name ?? null,
+});
+
+// Keep shared profile endpoints on the same allowlist as portal inventory.
+const customerProfile = (record, atms) => ({
+  _id: record._id,
+  customerCode: record.customerCode,
+  customerName: record.customerName,
+  customerEmail: record.customerEmail,
+  customerPhone: record.customerPhone,
+  bankName: record.bankName,
+  ...(atms ? {atmIds:atms.map(toCustomerPortalATM),linkedATMCount:atms.length} : {}),
 });
 
 const getCustomerPortalPagination = (query) => {
@@ -903,7 +911,7 @@ export const getCustomerById = asyncHandler(async (req, res) => {
   return res
     .status(200)
     .json(
-      new ApiResponse(200, customerResponse, "Customer fetched successfully"),
+      new ApiResponse(200, authenticatedCustomer ? customerProfile(customerResponse,assignedATMs) : customerResponse, "Customer fetched successfully"),
     );
 });
 
@@ -1012,7 +1020,7 @@ export const updateCustomer = asyncHandler(async (req, res) => {
     .json(
       new ApiResponse(
         200,
-        withLegacyCustomerGeography(updatedCustomerData),
+        authenticatedCustomer ? customerProfile(updatedCustomerData) : withLegacyCustomerGeography(updatedCustomerData),
         "Customer updated successfully",
       ),
     );
@@ -1068,10 +1076,44 @@ export const deleteCustomer = asyncHandler(async (req, res) => {
 
 export const getCustomerPortalProfile = asyncHandler(async (req, res) => {
   const customer = await getActiveCustomerForUser(req.user);
-  const totalATMs = await ATM.countDocuments({
+  const atmFilter = {
     customer: customer._id,
     isDeleted: false,
-  });
+  };
+  const totalATMs = await ATM.countDocuments(atmFilter);
+  let cleaningRecords = [];
+  let cleaningSummaryAvailable = true;
+  try {
+    const ownedATMs = await ATM.find(atmFilter).select("_id").lean();
+    const ownedATMIds = ownedATMs.map((atm) => atm._id);
+    if (ownedATMIds.length) {
+      cleaningRecords = await CleaningRecord.find({
+        atmId: { $in: ownedATMIds },
+        validityStatus: "VALID",
+      })
+        .populate({
+          path: "recurringPlanId",
+          select: "maintenanceType",
+        })
+        .sort({ cleaningDate: -1, submittedAt: -1 })
+        .limit(500)
+        .lean();
+    }
+  } catch {
+    cleaningRecords = [];
+    cleaningSummaryAvailable = false;
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  const monthPrefix = today.slice(0, 7);
+  const cleaningThisMonth = cleaningRecords.filter((record) =>
+    record.cleaningDate?.startsWith(monthPrefix),
+  ).length;
+  const lastCleaning = cleaningRecords.find(
+    (record) => record.recurringPlanId?.maintenanceType === "DAILY_CLEANING",
+  );
+  const lastMopping = cleaningRecords.find(
+    (record) => record.recurringPlanId?.maintenanceType === "WEEKLY_MOPPING",
+  );
 
   return res.status(200).json(
     new ApiResponse(
@@ -1085,6 +1127,13 @@ export const getCustomerPortalProfile = asyncHandler(async (req, res) => {
           bankName: customer.bankName ?? "",
         },
         totalATMs,
+        cleaningSummary: cleaningSummaryAvailable
+          ? {
+              recordsThisMonth: cleaningThisMonth,
+              lastCleaningDate: lastCleaning?.cleaningDate ?? null,
+              lastMoppingDate: lastMopping?.cleaningDate ?? null,
+            }
+          : null,
       },
       "Customer portal profile fetched",
     ),
@@ -1095,6 +1144,17 @@ export const getCustomerPortalATMs = asyncHandler(async (req, res) => {
   const customer = await getActiveCustomerForUser(req.user);
   const { page, limit, skip } = getCustomerPortalPagination(req.query);
   const query = { customer: customer._id, isDeleted: false };
+  const search = String(req.query.search ?? "").trim();
+  if (search) {
+    const escaped = escapeRegex(search);
+    query.$or = [
+      { atmId: { $regex: escaped, $options: "i" } },
+      { clientAtmId: { $regex: escaped, $options: "i" } },
+      { locationName: { $regex: escaped, $options: "i" } },
+      { city: { $regex: escaped, $options: "i" } },
+      { address: { $regex: escaped, $options: "i" } },
+    ];
+  }
   const [atms, total] = await Promise.all([
     populateCustomerPortalATM(
       ATM.find(query)
@@ -1146,28 +1206,66 @@ export const getCustomerPortalATMById = asyncHandler(async (req, res) => {
     );
 });
 
-export const getCustomerPortalAMCs = asyncHandler(async (req, res) => {
+export const getCustomerPortalCleaning = asyncHandler(async (req, res) => {
   const customer = await getActiveCustomerForUser(req.user);
   const { page, limit, skip } = getCustomerPortalPagination(req.query);
-  const query = {
-    customerId: customer._id,
-    status: "COMPLETED",
+  const atmIds = await ATM.find({
+    customer: customer._id,
     isDeleted: false,
+  }).distinct("_id");
+  const recordFilter = {
+    atmId: { $in: atmIds },
+    validityStatus: "VALID",
   };
-  const [amcs, total] = await Promise.all([
-    AMC.find(query)
-      .populate("atmId", "atmId clientAtmId locationName address")
-      .sort({ year: -1, month: -1, completedAt: -1 })
+  const maintenanceType = String(req.query.type ?? "").trim();
+  if (maintenanceType === "DAILY_CLEANING" || maintenanceType === "WEEKLY_MOPPING") {
+    const planIds = await RecurringMaintenancePlan.find({
+      atmId: { $in: atmIds },
+      maintenanceType,
+    }).distinct("_id");
+    recordFilter.recurringPlanId = { $in: planIds };
+  }
+  const [records, total] = await Promise.all([
+    CleaningRecord.find(recordFilter)
+      .populate({
+        path: "atmId",
+        select: "atmId clientAtmId locationName address city districtId",
+        populate: { path: "districtId", select: "districtName" },
+      })
+      .populate({ path: "recurringPlanId", select: "maintenanceType" })
+      .sort({ cleaningDate: -1, submittedAt: -1 })
       .skip(skip)
-      .limit(limit),
-    AMC.countDocuments(query),
+      .limit(limit)
+      .lean(),
+    CleaningRecord.countDocuments(recordFilter),
   ]);
-
+  const data = records
+    .filter((record) => {
+      if (maintenanceType === "DAILY_CLEANING" || maintenanceType === "WEEKLY_MOPPING") {
+        return record.recurringPlanId?.maintenanceType === maintenanceType;
+      }
+      return true;
+    })
+    .filter((record) => record.atmId)
+    .map((record) => ({
+      _id: record._id,
+      cleaningDate: record.cleaningDate,
+      completedAt: record.submittedAt,
+      cleaningType: record.recurringPlanId?.maintenanceType ?? null,
+      atmId: {
+        _id: record.atmId._id,
+        atmId: record.atmId.atmId,
+        clientAtmId: record.atmId.clientAtmId ?? null,
+        locationName: record.atmId.locationName,
+        city: record.atmId.city ?? null,
+        district: record.atmId.districtId?.districtName ?? null,
+      },
+    }));
   return res.status(200).json(
     new ApiResponse(
       200,
       {
-        amcs: amcs.map(toCustomerSafeAMC),
+        records: data,
         pagination: {
           page,
           limit,
@@ -1175,140 +1273,12 @@ export const getCustomerPortalAMCs = asyncHandler(async (req, res) => {
           totalPages: Math.ceil(total / limit),
         },
       },
-      "Customer AMC records fetched",
+      "Customer cleaning records fetched",
     ),
   );
 });
 
-/**
- * Get customer-visible Jobs owned by this customer in their historical snapshot.
- */
-export const getCustomerJobs = asyncHandler(async (req, res) => {
-  const customer = await getActiveCustomerForUser(req.user);
-  const { status, page = 1, limit = 10, atmId } = req.query;
-  if (status && !CUSTOMER_VISIBLE_JOB_STATUSES.includes(status)) {
-    throw new ApiError(400, "Invalid customer-visible job status");
-  }
-
-  const query = {
-    customerId: customer._id,
-    status: status || { $in: CUSTOMER_VISIBLE_JOB_STATUSES },
-    isDeleted: false,
-  };
-  if (atmId) {
-    if (typeof atmId !== "string" || !/^[0-9a-fA-F]{24}$/.test(atmId)) {
-      throw new ApiError(400, "Invalid ATM ID");
-    }
-    query.atmId = atmId;
-  }
-
-  const skip = (parseInt(page) - 1) * parseInt(limit);
-
-  const jobs = await Job.find(query)
-    .populate("atmId", "atmId clientAtmId locationName bank address districtId")
-    .populate("assignedEmployeeId", "employeeCode")
-    .populate("complaintId", "complaintNumber title")
-    .sort({ approvedAt: -1, createdAt: -1 })
-    .skip(skip)
-    .limit(parseInt(limit));
-
-  const total = await Job.countDocuments(query);
-
-  return res.status(200).json(
-    new ApiResponse(
-      200,
-      {
-        jobs: jobs.map(toCustomerSafeJob),
-        pagination: {
-          page: parseInt(page),
-          limit: parseInt(limit),
-          total,
-          totalPages: Math.ceil(total / parseInt(limit)),
-        },
-      },
-      "Jobs fetched successfully",
-    ),
-  );
-});
-
-/**
- * Get Single Job Detail (Customer Portal)
- * Only if the historical customer snapshot matches and the Job is customer-visible.
- */
-export const getCustomerJobDetail = asyncHandler(async (req, res) => {
-  const { jobId } = req.params;
-  const customer = await getActiveCustomerForUser(req.user);
-
-  const job = await Job.findOne({
-    _id: jobId,
-    customerId: customer._id,
-    status: { $in: ["VERIFIED", "APPROVED", "CLOSED"] },
-    isDeleted: false,
-  })
-    .populate("atmId", "atmId clientAtmId locationName bank address districtId regionId")
-    .populate("assignedEmployeeId", "employeeCode userId")
-    .populate("complaintId", "complaintNumber title description")
-    .populate("beforePhotos", "url thumbnailUrl uploadedAt")
-    .populate("afterPhotos", "url thumbnailUrl uploadedAt");
-
-  if (!job) {
-    throw new ApiError(404, "Job not found or not yet approved");
-  }
-
-  return res
-    .status(200)
-    .json(
-      new ApiResponse(
-        200,
-        toCustomerSafeJob(job),
-        "Job detail fetched successfully",
-      ),
-    );
-});
-
-/**
- * Get Job Photos (Customer Portal)
- */
-export const getCustomerJobPhotos = asyncHandler(async (req, res) => {
-  const { jobId } = req.params;
-  const customer = await getActiveCustomerForUser(req.user);
-
-  const job = await Job.findOne({
-    _id: jobId,
-    customerId: customer._id,
-    status: { $in: ["VERIFIED", "APPROVED", "CLOSED"] },
-    isDeleted: false,
-  }).populate([
-    { path: "beforePhotos", select: "jobId url thumbnailUrl photoType uploadedAt isExpired" },
-    { path: "afterPhotos", select: "jobId url thumbnailUrl photoType uploadedAt isExpired" },
-  ]);
-
-  if (!job) {
-    throw new ApiError(404, "Job not found");
-  }
-
-  return res.status(200).json(
-    new ApiResponse(
-      200,
-      {
-        beforePhotos: (job.beforePhotos || [])
-          .filter(
-            (photo) =>
-              photo &&
-              !photo.isExpired &&
-              sameCustomerId(photo.jobId, job._id),
-          )
-          .map(toCustomerSafeJobPhoto),
-        afterPhotos: (job.afterPhotos || [])
-          .filter(
-            (photo) =>
-              photo &&
-              !photo.isExpired &&
-              sameCustomerId(photo.jobId, job._id),
-          )
-          .map(toCustomerSafeJobPhoto),
-      },
-      "Photos fetched successfully",
-    ),
-  );
-});
+export const getCustomerPortalAMCs = asyncHandler((req, res) => read(req, res, "audit", "list"));
+export const getCustomerJobs = asyncHandler((req, res) => read(req, res, "service", "list"));
+export const getCustomerJobDetail = asyncHandler((req, res) => read(req, res, "service", "detail"));
+export const getCustomerJobPhotos = asyncHandler((req, res) => read(req, res, "service", "grouped"));

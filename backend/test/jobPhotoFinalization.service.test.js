@@ -64,7 +64,13 @@ const createFixture = ({
     photoType: "before",
     ownerVersion: 1,
     publicId: `jobs/${jobId}/before/${intentId}/v1`,
-    secureUrl: "https://example.invalid/photo.jpg",
+    secureUrl: `https://res.cloudinary.com/fixture/image/authenticated/v123/jobs/${jobId}/before/${intentId}/v1.jpg`,
+    storageProvider: "cloudinary",
+    deliveryType: "authenticated",
+    resourceType: "image",
+    assetId: "provider-asset",
+    assetVersion: 123,
+    format: "jpg",
     state: "verified",
     adoptedJobPhotoId: null,
     verifiedSha256: "b".repeat(64),
@@ -78,9 +84,7 @@ const createFixture = ({
     status,
     beforePhotos: [],
     afterPhotos: [],
-    ...(revision === undefined
-      ? {}
-      : { photoFinalizationRevision: revision }),
+    ...(revision === undefined ? {} : { photoFinalizationRevision: revision }),
     ...(completed ? { completedAt: completed } : {}),
   };
   return { intent, asset, job };
@@ -120,7 +124,10 @@ const installMocks = (fixture) => {
   Job.updateOne = (_filter, update) => {
     fixture.job = {
       ...fixture.job,
-      beforePhotos: [...fixture.job.beforePhotos, update.$addToSet.beforePhotos],
+      beforePhotos: [
+        ...fixture.job.beforePhotos,
+        update.$addToSet.beforePhotos,
+      ],
       photoFinalizationRevision:
         (fixture.job.photoFinalizationRevision ?? 0) + 1,
     };
@@ -135,7 +142,8 @@ const installMocks = (fixture) => {
   JobPhotoUploadAsset.findOne = () =>
     chain({
       ...fixture.asset,
-      state: fixture.intent.state === "finalized" ? "adopted" : fixture.asset.state,
+      state:
+        fixture.intent.state === "finalized" ? "adopted" : fixture.asset.state,
       adoptedJobPhotoId: fixture.asset.adoptedJobPhotoId,
     });
   JobPhotoUploadAsset.findOneAndUpdate = (_filter, update) => {

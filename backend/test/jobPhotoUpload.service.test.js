@@ -16,10 +16,18 @@ import {
 import JobPhotoUploadIntent from "../src/modules/jobPhotos/jobPhotoUploadIntent.model.js";
 import JobPhotoUploadAsset from "../src/modules/jobPhotos/jobPhotoUploadAsset.model.js";
 
+cloudinary.config({ cloud_name: "fixture", api_secret: "fixture-only" });
+const authenticatedResource = (publicId = "jobs/test") => ({
+  public_id: publicId,
+  asset_id: "fixture-asset",
+  resource_type: "image",
+  type: "authenticated",
+  version: 123,
+  format: "jpg",
+  secure_url: `https://res.cloudinary.com/fixture/image/authenticated/v123/${publicId}.jpg`,
+});
 const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0x00]);
-const png = Buffer.from([
-  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
-]);
+const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const webp = Buffer.from("RIFF0000WEBP", "ascii");
 
 test("calculates SHA-256 from the actual uploaded bytes", () => {
@@ -35,19 +43,21 @@ test("detects supported image signatures", () => {
 
 test("rejects declared MIME mismatches and malformed bytes", () => {
   assert.throws(
-    () => validateUploadedFile({
-      buffer: jpeg,
-      mimetype: "image/png",
-      originalname: "photo.png",
-    }),
+    () =>
+      validateUploadedFile({
+        buffer: jpeg,
+        mimetype: "image/png",
+        originalname: "photo.png",
+      }),
     /declared file type/,
   );
   assert.throws(
-    () => validateUploadedFile({
-      buffer: Buffer.from("not-an-image"),
-      mimetype: "image/jpeg",
-      originalname: "photo.jpg",
-    }),
+    () =>
+      validateUploadedFile({
+        buffer: Buffer.from("not-an-image"),
+        mimetype: "image/jpeg",
+        originalname: "photo.jpg",
+      }),
     /malformed or unsupported/,
   );
 });
@@ -132,7 +142,11 @@ test("rejects active takeover and increments exactly once after expiry", async (
   };
   const originals = [
     [JobPhotoUploadIntent, "findOne", JobPhotoUploadIntent.findOne],
-    [JobPhotoUploadIntent, "findOneAndUpdate", JobPhotoUploadIntent.findOneAndUpdate],
+    [
+      JobPhotoUploadIntent,
+      "findOneAndUpdate",
+      JobPhotoUploadIntent.findOneAndUpdate,
+    ],
   ];
   JobPhotoUploadIntent.findOne = () => intentQuery(active);
   try {
@@ -298,11 +312,7 @@ test("bounds reconciliation downloads without Content-Length", async () => {
     responseFor([Buffer.alloc(5 * 1024 * 1024 + 1)]);
   try {
     await assert.rejects(
-      downloadAndVerify(
-        { secure_url: "https://cloudinary.invalid/large" },
-        "a".repeat(64),
-        "image/jpeg",
-      ),
+      downloadAndVerify(authenticatedResource(), "a".repeat(64), "image/jpeg"),
       /exceeds the allowed size/,
     );
   } finally {
@@ -328,11 +338,7 @@ test("rejects interrupted and timed-out reconciliation downloads", async () => {
 
   try {
     await assert.rejects(
-      downloadAndVerify(
-        { secure_url: "https://cloudinary.invalid/interrupted" },
-        "a".repeat(64),
-        "image/jpeg",
-      ),
+      downloadAndVerify(authenticatedResource(), "a".repeat(64), "image/jpeg"),
       /connection interrupted/,
     );
     globalThis.fetch = async () => {
@@ -341,11 +347,7 @@ test("rejects interrupted and timed-out reconciliation downloads", async () => {
       throw error;
     };
     await assert.rejects(
-      downloadAndVerify(
-        { secure_url: "https://cloudinary.invalid/timeout" },
-        "a".repeat(64),
-        "image/jpeg",
-      ),
+      downloadAndVerify(authenticatedResource(), "a".repeat(64), "image/jpeg"),
       /timed out/,
     );
   } finally {
@@ -354,177 +356,189 @@ test("rejects interrupted and timed-out reconciliation downloads", async () => {
 });
 
 test("reclaims an expired asset claim but not a live claim", async () => {
-    const asset = {
-      _id: "64b000000000000000000035",
-      intentId: "64b000000000000000000034",
-      ownerVersion: 1,
-      state: "uploading",
-      claimExpiresAt: new Date(1000),
-    };
-    const claimed = {
-      ...asset,
-      state: "uploading",
-      claimExpiresAt: new Date(3000),
-    };
-    const originalUpdate = JobPhotoUploadAsset.findOneAndUpdate;
-    const originalFind = JobPhotoUploadAsset.findOne;
-    let updateCalls = 0;
-    JobPhotoUploadAsset.findOneAndUpdate = async () => {
-      updateCalls += 1;
-      return updateCalls === 1 ? claimed : null;
-    };
-    JobPhotoUploadAsset.findOne = async () => ({
-      ...asset,
-      claimExpiresAt: new Date(3000),
-});
-
-    try {
-      assert.equal(
-        await claimAssetAttempt(asset, new Date(2000)),
-        claimed,
-      );
-      await assert.rejects(
-        claimAssetAttempt(
-          { ...asset, claimExpiresAt: new Date(3000) },
-          new Date(2000),
-        ),
-        (error) => error.uploadInProgress === true,
-      );
-    } finally {
-      JobPhotoUploadAsset.findOneAndUpdate = originalUpdate;
-      JobPhotoUploadAsset.findOne = originalFind;
-    }
+  const asset = {
+    _id: "64b000000000000000000035",
+    intentId: "64b000000000000000000034",
+    ownerVersion: 1,
+    state: "uploading",
+    claimExpiresAt: new Date(1000),
+  };
+  const claimed = {
+    ...asset,
+    state: "uploading",
+    claimExpiresAt: new Date(3000),
+  };
+  const originalUpdate = JobPhotoUploadAsset.findOneAndUpdate;
+  const originalFind = JobPhotoUploadAsset.findOne;
+  let updateCalls = 0;
+  JobPhotoUploadAsset.findOneAndUpdate = async () => {
+    updateCalls += 1;
+    return updateCalls === 1 ? claimed : null;
+  };
+  JobPhotoUploadAsset.findOne = async () => ({
+    ...asset,
+    claimExpiresAt: new Date(3000),
   });
 
+  try {
+    assert.equal(await claimAssetAttempt(asset, new Date(2000)), claimed);
+    await assert.rejects(
+      claimAssetAttempt(
+        { ...asset, claimExpiresAt: new Date(3000) },
+        new Date(2000),
+      ),
+      (error) => error.uploadInProgress === true,
+    );
+  } finally {
+    JobPhotoUploadAsset.findOneAndUpdate = originalUpdate;
+    JobPhotoUploadAsset.findOne = originalFind;
+  }
+});
+
 test("reconciles an expired claim from an existing matching Cloudinary asset", async () => {
-    const fileBuffer = Buffer.from([0xff, 0xd8, 0xff, 0x01]);
-    const intent = {
-      _id: "64b000000000000000000034",
-      jobId: "64b000000000000000000031",
-      clientPhotoId: reservationMetadata.clientPhotoId,
-      currentOwnerUserId: "64b000000000000000000032",
-      ownerVersion: 1,
-      ownerTokenHash: "b".repeat(64),
-      leaseExpiresAt: new Date(Date.now() + 600000),
-      state: "uploading",
-      contentSha256: calculateSha256(fileBuffer),
-      verifiedMimeType: "image/jpeg",
-      photoType: "before",
-    };
-    const asset = {
-      _id: "64b000000000000000000035",
-      intentId: intent._id,
-      ownerVersion: 1,
-      state: "uploading",
-      claimExpiresAt: new Date(Date.now() - 1),
-      uploadedAt: new Date(),
-    };
-    const verified = { ...asset, state: "verified", publicId: buildPublicId({
+  const fileBuffer = Buffer.from([0xff, 0xd8, 0xff, 0x01]);
+  const intent = {
+    _id: "64b000000000000000000034",
+    jobId: "64b000000000000000000031",
+    clientPhotoId: reservationMetadata.clientPhotoId,
+    currentOwnerUserId: "64b000000000000000000032",
+    ownerVersion: 1,
+    ownerTokenHash: "b".repeat(64),
+    leaseExpiresAt: new Date(Date.now() + 600000),
+    state: "uploading",
+    contentSha256: calculateSha256(fileBuffer),
+    verifiedMimeType: "image/jpeg",
+    photoType: "before",
+  };
+  const asset = {
+    _id: "64b000000000000000000035",
+    intentId: intent._id,
+    ownerVersion: 1,
+    state: "uploading",
+    claimExpiresAt: new Date(Date.now() - 1),
+    uploadedAt: new Date(),
+  };
+  const verified = {
+    ...asset,
+    state: "verified",
+    publicId: buildPublicId({
       jobId: intent.jobId,
       photoType: intent.photoType,
       intentId: intent._id,
       ownerVersion: intent.ownerVersion,
-    }), verifiedSha256: intent.contentSha256 };
-    const originals = [
-      [JobPhotoUploadIntent, "findOne", JobPhotoUploadIntent.findOne],
-      [JobPhotoUploadIntent, "findOneAndUpdate", JobPhotoUploadIntent.findOneAndUpdate],
-      [JobPhotoUploadAsset, "findOne", JobPhotoUploadAsset.findOne],
-      [JobPhotoUploadAsset, "findOneAndUpdate", JobPhotoUploadAsset.findOneAndUpdate],
-      [cloudinary.api, "resource", cloudinary.api.resource],
-    ];
-    const originalFetch = globalThis.fetch;
-    JobPhotoUploadIntent.findOne = () => intentQuery(intent);
-    JobPhotoUploadIntent.findOneAndUpdate = () => intentQuery(intent);
-    JobPhotoUploadAsset.findOne = async () => asset;
-    JobPhotoUploadAsset.findOneAndUpdate = async (filter) =>
-      filter.state === "uploading" ? { ...asset, claimExpiresAt: new Date(Date.now() + 120000) } : verified;
-    cloudinary.api.resource = async () => ({
-      secure_url: "https://cloudinary.invalid/existing",
-      format: "jpg",
-    });
+    }),
+    verifiedSha256: intent.contentSha256,
+  };
+  const originals = [
+    [JobPhotoUploadIntent, "findOne", JobPhotoUploadIntent.findOne],
+    [
+      JobPhotoUploadIntent,
+      "findOneAndUpdate",
+      JobPhotoUploadIntent.findOneAndUpdate,
+    ],
+    [JobPhotoUploadAsset, "findOne", JobPhotoUploadAsset.findOne],
+    [
+      JobPhotoUploadAsset,
+      "findOneAndUpdate",
+      JobPhotoUploadAsset.findOneAndUpdate,
+    ],
+    [cloudinary.api, "resource", cloudinary.api.resource],
+  ];
+  const originalFetch = globalThis.fetch;
+  JobPhotoUploadIntent.findOne = () => intentQuery(intent);
+  JobPhotoUploadIntent.findOneAndUpdate = () => intentQuery(intent);
+  JobPhotoUploadAsset.findOne = async () => asset;
+  JobPhotoUploadAsset.findOneAndUpdate = async (filter) =>
+    filter.state === "uploading"
+      ? { ...asset, claimExpiresAt: new Date(Date.now() + 120000) }
+      : verified;
+  cloudinary.api.resource = async () => authenticatedResource(publicId);
 
-    globalThis.fetch = async () =>
-      responseFor([fileBuffer], {
-        "content-type": "image/jpeg",
-        "content-length": String(fileBuffer.length),
-      });
-    try {
-      const result = await uploadOrReconcileAsset({
-        intent,
-        file: { buffer: fileBuffer },
-        metadata: {
-          contentSha256: intent.contentSha256,
-          mimeType: "image/jpeg",
-          format: "jpg",
-        },
-        transactionRunner: runTransaction,
-      });
-      assert.equal(result.verifiedSha256, intent.contentSha256);
-    } finally {
-      globalThis.fetch = originalFetch;
-      for (const [target, key, original] of originals) target[key] = original;
-    }
-  });
+  globalThis.fetch = async () =>
+    responseFor([fileBuffer], {
+      "content-type": "image/jpeg",
+      "content-length": String(fileBuffer.length),
+    });
+  try {
+    const result = await uploadOrReconcileAsset({
+      intent,
+      file: { buffer: fileBuffer },
+      metadata: {
+        contentSha256: intent.contentSha256,
+        mimeType: "image/jpeg",
+        format: "jpg",
+      },
+      transactionRunner: runTransaction,
+    });
+    assert.equal(result.verifiedSha256, intent.contentSha256);
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [target, key, original] of originals) target[key] = original;
+  }
+});
 
 test("only one concurrent request can claim an unknown asset attempt", async () => {
-    const asset = {
-      _id: "64b000000000000000000035",
-      intentId: "64b000000000000000000034",
-      ownerVersion: 1,
-      state: "unknown",
-    };
-    const claimed = {
-      ...asset,
-      state: "uploading",
-      claimExpiresAt: new Date(Date.now() + 120000),
-    };
-    const originalUpdate = JobPhotoUploadAsset.findOneAndUpdate;
-    const originalFind = JobPhotoUploadAsset.findOne;
-    let calls = 0;
-    JobPhotoUploadAsset.findOneAndUpdate = async () => {
-      calls += 1;
-      return calls === 1 ? claimed : null;
-    };
-    JobPhotoUploadAsset.findOne = async () => claimed;
-    try {
-      const results = await Promise.allSettled([
-        claimAssetAttempt(asset),
-        claimAssetAttempt(asset),
-      ]);
-      assert.equal(
-        results.filter((result) => result.status === "fulfilled").length,
-        1,
-      );
-      assert.equal(
-        results.filter(
-          (result) =>
-            result.status === "rejected" &&
-            result.reason.uploadInProgress === true,
-        ).length,
-        1,
-      );
-    } finally {
-      JobPhotoUploadAsset.findOneAndUpdate = originalUpdate;
-      JobPhotoUploadAsset.findOne = originalFind;
-    }
-  });
+  const asset = {
+    _id: "64b000000000000000000035",
+    intentId: "64b000000000000000000034",
+    ownerVersion: 1,
+    state: "unknown",
+  };
+  const claimed = {
+    ...asset,
+    state: "uploading",
+    claimExpiresAt: new Date(Date.now() + 120000),
+  };
+  const originalUpdate = JobPhotoUploadAsset.findOneAndUpdate;
+  const originalFind = JobPhotoUploadAsset.findOne;
+  let calls = 0;
+  JobPhotoUploadAsset.findOneAndUpdate = async () => {
+    calls += 1;
+    return calls === 1 ? claimed : null;
+  };
+  JobPhotoUploadAsset.findOne = async () => claimed;
+  try {
+    const results = await Promise.allSettled([
+      claimAssetAttempt(asset),
+      claimAssetAttempt(asset),
+    ]);
+    assert.equal(
+      results.filter((result) => result.status === "fulfilled").length,
+      1,
+    );
+    assert.equal(
+      results.filter(
+        (result) =>
+          result.status === "rejected" &&
+          result.reason.uploadInProgress === true,
+      ).length,
+      1,
+    );
+  } finally {
+    JobPhotoUploadAsset.findOneAndUpdate = originalUpdate;
+    JobPhotoUploadAsset.findOne = originalFind;
+  }
+});
 
 test("stale generations are rejected before asset verification can continue", async () => {
-    const originalFindOne = JobPhotoUploadIntent.findOne;
-    JobPhotoUploadIntent.findOne = () => intentQuery(null);
-    try {
-      await assert.rejects(
-        getCurrentLiveIntent({
+  const originalFindOne = JobPhotoUploadIntent.findOne;
+  JobPhotoUploadIntent.findOne = () => intentQuery(null);
+  try {
+    await assert.rejects(
+      getCurrentLiveIntent(
+        {
           _id: "64b000000000000000000034",
           currentOwnerUserId: "64b000000000000000000032",
           ownerVersion: 1,
           ownerTokenHash: "b".repeat(64),
-        }, ["uploading"]),
-        /lease is no longer active/,
-      );
-    } finally {
-      JobPhotoUploadIntent.findOne = originalFindOne;
-    }
+        },
+        ["uploading"],
+      ),
+      /lease is no longer active/,
+    );
+  } finally {
+    JobPhotoUploadIntent.findOne = originalFindOne;
+  }
 });
 
 test("uploads once after reclaim when the deterministic Cloudinary asset is absent", async () => {
@@ -558,9 +572,17 @@ test("uploads once after reclaim when the deterministic Cloudinary asset is abse
   });
   const originals = [
     [JobPhotoUploadIntent, "findOne", JobPhotoUploadIntent.findOne],
-    [JobPhotoUploadIntent, "findOneAndUpdate", JobPhotoUploadIntent.findOneAndUpdate],
+    [
+      JobPhotoUploadIntent,
+      "findOneAndUpdate",
+      JobPhotoUploadIntent.findOneAndUpdate,
+    ],
     [JobPhotoUploadAsset, "findOne", JobPhotoUploadAsset.findOne],
-    [JobPhotoUploadAsset, "findOneAndUpdate", JobPhotoUploadAsset.findOneAndUpdate],
+    [
+      JobPhotoUploadAsset,
+      "findOneAndUpdate",
+      JobPhotoUploadAsset.findOneAndUpdate,
+    ],
     [cloudinary.api, "resource", cloudinary.api.resource],
     [cloudinary.uploader, "upload_stream", cloudinary.uploader.upload_stream],
   ];
@@ -571,23 +593,32 @@ test("uploads once after reclaim when the deterministic Cloudinary asset is abse
   JobPhotoUploadAsset.findOne = async () => asset;
   JobPhotoUploadAsset.findOneAndUpdate = async (_filter, update) =>
     update.$set.state === "uploading"
-      ? { ...asset, state: "uploading", claimExpiresAt: new Date(Date.now() + 120000) }
-      : { ...asset, state: "verified", publicId, verifiedSha256: intent.contentSha256 };
+      ? {
+          ...asset,
+          state: "uploading",
+          claimExpiresAt: new Date(Date.now() + 120000),
+        }
+      : {
+          ...asset,
+          state: "verified",
+          publicId,
+          verifiedSha256: intent.contentSha256,
+        };
   cloudinary.api.resource = async () => {
     const error = new Error("not found");
     error.http_code = 404;
     throw error;
   };
-  cloudinary.uploader.upload_stream = (_options, callback) => ({
-    end() {
-      uploadCount += 1;
-      callback(null, {
-        public_id: publicId,
-        secure_url: "https://cloudinary.invalid/new",
-        format: "jpg",
-      });
-    },
-  });
+  cloudinary.uploader.upload_stream = (options, callback) => {
+    assert.equal(options.type, "authenticated");
+    assert.equal(options.overwrite, false);
+    return {
+      end() {
+        uploadCount += 1;
+        callback(null, authenticatedResource(publicId));
+      },
+    };
+  };
   globalThis.fetch = async () =>
     responseFor([fileBuffer], {
       "content-type": "image/jpeg",

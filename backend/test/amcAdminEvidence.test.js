@@ -441,3 +441,44 @@ test("Admin AMC ZIP route is restricted to admin roles", async () => {
     (error) => error.statusCode === 403,
   );
 });
+
+test("AMC ZIP and PDF fetch authenticated evidence through signed URLs", async () => {
+  const cloudinary = (await import("../src/config/cloudinary.js")).default;
+  cloudinary.config({ cloud_name: "fixture", api_secret: "fixture-only" });
+  const originalAMCFindById = AMC.findById;
+  const originalPhotoFind = AMCPhoto.find;
+  const originalFetch = globalThis.fetch;
+  const privatePhoto = {
+    ...reportPhotos[0],
+    publicId: "audits/test",
+    assetId: "provider-asset",
+    storageProvider: "cloudinary",
+    deliveryType: "authenticated",
+    resourceType: "image",
+    assetVersion: 123,
+    format: "png",
+    url: "https://res.cloudinary.com/fixture/image/authenticated/v123/audits/test.png",
+  };
+  const requested = [];
+  AMC.findById = () => createQuery(reportAMC);
+  AMCPhoto.find = () => createQuery([privatePhoto, reportPhotos[1]]);
+  globalThis.fetch = async (url, options) => {
+    assert.equal(options.redirect, "error");
+    requested.push(String(url));
+    return new Response(png, {
+      headers: { "content-type": "image/png", "content-length": String(png.length) },
+    });
+  };
+  try {
+    const zip = await generateAMCPhotoZip(selectedAMCId);
+    assert.equal(new AdmZip(zip.buffer).getEntries().length, 2);
+    const pdf = await generateAMCPDF(selectedAMCId, { embedPhotos: true });
+    assert.ok(pdf.buffer.toString("latin1").startsWith("%PDF"));
+    assert.ok(requested.some((url) => /image\/authenticated\/s--/.test(url)));
+    assert.ok(requested.some((url) => /image\/upload\//.test(url)));
+  } finally {
+    AMC.findById = originalAMCFindById;
+    AMCPhoto.find = originalPhotoFind;
+    globalThis.fetch = originalFetch;
+  }
+});
