@@ -1,6 +1,7 @@
 # atm-maintenance-management-system
 
-## Recurring maintenance jobs.
+## Recurring maintenance jobs..
+
 
 Recurring daily cleaning and weekly mopping use the existing Job lifecycle.
 Monthly deep cleaning remains in the AMC workflow.
